@@ -1,0 +1,415 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Registered tournament gamer profile",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Auth UID" },
+        "email": { "type": "string", "description": "Email address" },
+        "fullName": { "type": "string", "description": "Full legal name" },
+        "ffName": { "type": "string", "description": "Free Fire in-game player name" },
+        "ffUid": { "type": "string", "description": "Free Fire UID" },
+        "mobileNumber": { "type": "string", "description": "Mobile contact number" },
+        "referralCode": { "type": "string", "description": "Unique referral code" },
+        "referredBy": { "type": "string", "description": "Referrer code" },
+        "isBlocked": { "type": "boolean", "description": "Account suspension status" },
+        "role": { "type": "string", "description": "Role: user or admin" },
+        "avatarUrl": { "type": "string", "description": "Avatar image URL" },
+        "kycStatus": { "type": "string", "description": "KYC status" },
+        "ffNameLastChangedAt": { "type": "string", "format": "date-time", "description": "Timestamp when Free Fire Name was last changed (60-day cooldown)" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of registration" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update" }
+      },
+      "required": ["userId", "email", "ffName", "ffUid", "createdAt"]
+    },
+    "Wallet": {
+      "title": "Wallet",
+      "description": "User wallet holding partitioned balances",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Auth UID" },
+        "mainBalance": { "type": "number", "description": "Deposit balance in INR" },
+        "bonusBalance": { "type": "number", "description": "Bonus referral balance in INR" },
+        "winningBalance": { "type": "number", "description": "Withdrawable tournament winning balance in INR" },
+        "totalDeposited": { "type": "number", "description": "Lifetime total deposited" },
+        "totalWithdrawn": { "type": "number", "description": "Lifetime total withdrawn" },
+        "totalWon": { "type": "number", "description": "Lifetime tournament winnings" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "mainBalance", "bonusBalance", "winningBalance"]
+    },
+    "Tournament": {
+      "title": "Tournament",
+      "description": "Free Fire esports tournament match",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "description": "Tournament match title" },
+        "category": { "type": "string", "description": "Solo, Duo, Squad, 1v1, Clash Squad, Custom Matches" },
+        "map": { "type": "string", "description": "Bermuda, Purgatory, Kalahari, Alpine, NexTerra" },
+        "posterUrl": { "type": "string", "description": "Poster image URL" },
+        "matchDate": { "type": "string", "description": "Match date string" },
+        "matchTime": { "type": "string", "description": "Match time string" },
+        "entryFee": { "type": "integer", "description": "Fee per participant in INR" },
+        "prizePool": { "type": "integer", "description": "Total prize pool in INR" },
+        "perKillReward": { "type": "integer", "description": "Reward per kill in INR" },
+        "totalSlots": { "type": "integer", "description": "Max player or team slots" },
+        "joinedSlots": { "type": "integer", "description": "Currently filled slots" },
+        "status": { "type": "string", "description": "upcoming, live, completed, cancelled" },
+        "roomId": { "type": "string", "description": "Free Fire custom room ID" },
+        "roomPassword": { "type": "string", "description": "Free Fire custom room password" },
+        "roomReleased": { "type": "boolean", "description": "True when room ID/password are published" },
+        "rules": { "type": "string", "description": "Match rules and guidelines" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last update timestamp" }
+      },
+      "required": ["title", "category", "map", "entryFee", "prizePool", "totalSlots", "status"]
+    },
+    "Registration": {
+      "title": "Registration",
+      "description": "User registration record for a tournament",
+      "type": "object",
+      "properties": {
+        "tournamentId": { "type": "string", "description": "Target tournament ID" },
+        "userId": { "type": "string", "description": "Player Auth UID" },
+        "userName": { "type": "string", "description": "Player full name" },
+        "ffName": { "type": "string", "description": "Player FF nickname" },
+        "ffUid": { "type": "string", "description": "Player FF UID" },
+        "category": { "type": "string", "description": "Solo, Duo, Squad" },
+        "teamMembers": { "type": "string", "description": "JSON string or comma list of teammate FF UIDs" },
+        "entryFeePaid": { "type": "integer", "description": "Deducted entry fee" },
+        "joinedAt": { "type": "string", "format": "date-time", "description": "Join timestamp" }
+      },
+      "required": ["tournamentId", "userId", "ffName", "ffUid", "joinedAt"]
+    },
+    "Deposit": {
+      "title": "Deposit",
+      "description": "Manual or gateway deposit payment request",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Depositor Auth UID" },
+        "userEmail": { "type": "string", "description": "User email" },
+        "userName": { "type": "string", "description": "User name" },
+        "amount": { "type": "integer", "description": "Deposit amount in INR" },
+        "utr": { "type": "string", "description": "UTR / Transaction ID" },
+        "paymentMethod": { "type": "string", "description": "UPI, QR_CODE" },
+        "screenshotUrl": { "type": "string", "description": "Payment proof screenshot URL" },
+        "status": { "type": "string", "description": "pending, approved, rejected" },
+        "rejectionReason": { "type": "string", "description": "Reason if rejected" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Submission timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Status update timestamp" }
+      },
+      "required": ["userId", "amount", "utr", "paymentMethod", "status", "createdAt"]
+    },
+    "Withdrawal": {
+      "title": "Withdrawal",
+      "description": "Winning balance cashout request",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Requester Auth UID" },
+        "userName": { "type": "string", "description": "Account holder name" },
+        "amount": { "type": "integer", "description": "Withdrawal amount in INR" },
+        "upiId": { "type": "string", "description": "Target UPI ID" },
+        "accountHolderName": { "type": "string", "description": "Full name on bank account" },
+        "bankAccount": { "type": "string", "description": "Bank account number" },
+        "ifscCode": { "type": "string", "description": "Bank IFSC code" },
+        "status": { "type": "string", "description": "pending, processing, approved, paid, rejected" },
+        "rejectionReason": { "type": "string", "description": "Reason if rejected" },
+        "paymentReference": { "type": "string", "description": "Payout UTR reference" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Update timestamp" }
+      },
+      "required": ["userId", "amount", "upiId", "status", "createdAt"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Immutable ledger record of wallet movements",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Auth UID" },
+        "type": { "type": "string", "description": "DEPOSIT, WITHDRAWAL, MATCH_ENTRY, MATCH_WINNING, REFERRAL_BONUS, REFUND" },
+        "amount": { "type": "number", "description": "Delta amount" },
+        "balanceType": { "type": "string", "description": "MAIN, BONUS, WINNING" },
+        "title": { "type": "string", "description": "Short title" },
+        "description": { "type": "string", "description": "Details" },
+        "status": { "type": "string", "description": "SUCCESS, PENDING, FAILED, REJECTED" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Transaction timestamp" }
+      },
+      "required": ["userId", "type", "amount", "balanceType", "title", "status", "createdAt"]
+    },
+    "Kyc": {
+      "title": "Kyc",
+      "description": "User KYC verification record",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Auth UID" },
+        "fullName": { "type": "string", "description": "Full legal name on government ID" },
+        "dob": { "type": "string", "description": "Date of birth DD/MM/YYYY" },
+        "idProofType": { "type": "string", "description": "AADHAAR, PAN, DRIVING_LICENSE, VOTER_ID" },
+        "idNumber": { "type": "string", "description": "Government ID number" },
+        "idProofImage": { "type": "string", "description": "Document image URL" },
+        "selfieImage": { "type": "string", "description": "Selfie image URL" },
+        "status": { "type": "string", "description": "pending, verified, rejected" },
+        "rejectionReason": { "type": "string", "description": "Rejection explanation" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Submission timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Review timestamp" }
+      },
+      "required": ["userId", "fullName", "dob", "idProofType", "idNumber", "status", "createdAt"]
+    },
+    "KillProof": {
+      "title": "KillProof",
+      "description": "Match result submission with kill count proof screenshot",
+      "type": "object",
+      "properties": {
+        "tournamentId": { "type": "string", "description": "Match tournament ID" },
+        "tournamentTitle": { "type": "string", "description": "Tournament name" },
+        "userId": { "type": "string", "description": "Claimant Auth UID" },
+        "ffUid": { "type": "string", "description": "Free Fire UID" },
+        "ffName": { "type": "string", "description": "Free Fire IGN" },
+        "claimedKills": { "type": "integer", "description": "Claimed kill count" },
+        "screenshotUrl": { "type": "string", "description": "Scoreboard screenshot" },
+        "status": { "type": "string", "description": "pending, approved, rejected" },
+        "approvedKills": { "type": "integer", "description": "Admin verified kills" },
+        "rewardCredited": { "type": "integer", "description": "Prize credited to winning balance" },
+        "rejectionReason": { "type": "string", "description": "Rejection note" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Submission time" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Review time" }
+      },
+      "required": ["tournamentId", "userId", "ffUid", "claimedKills", "status", "createdAt"]
+    },
+    "AppSetting": {
+      "title": "AppSetting",
+      "description": "Platform global configuration and payment QR settings",
+      "type": "object",
+      "properties": {
+        "appName": { "type": "string", "description": "App Name" },
+        "announcement": { "type": "string", "description": "Ticker announcement banner" },
+        "primaryColorHex": { "type": "string", "description": "Theme primary color hex" },
+        "secondaryColorHex": { "type": "string", "description": "Theme secondary color hex" },
+        "referralBonus": { "type": "integer", "description": "Bonus amount for referrals in INR" },
+        "minWithdrawal": { "type": "integer", "description": "Minimum withdrawal threshold in INR" },
+        "upiId": { "type": "string", "description": "Admin payment UPI ID" },
+        "qrCodeUrl": { "type": "string", "description": "Deposit QR code image URL" },
+        "supportEmail": { "type": "string", "description": "Support email address" },
+        "supportWhatsapp": { "type": "string", "description": "Support WhatsApp contact" },
+        "antiCheatPolicy": { "type": "string", "description": "Fair play rules" },
+        "termsPolicy": { "type": "string", "description": "Terms and conditions" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last settings update" }
+      },
+      "required": ["appName", "minWithdrawal", "upiId"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Designated administrator identity record",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "description": "Admin email" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp" }
+      },
+      "required": ["email"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "In-app notifications",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Target UID or 'all'" },
+        "title": { "type": "string", "description": "Notification title" },
+        "message": { "type": "string", "description": "Message text" },
+        "type": { "type": "string", "description": "MATCH, WALLET, KYC, SYSTEM" },
+        "read": { "type": "boolean", "description": "Read flag" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp" }
+      },
+      "required": ["userId", "title", "message", "type", "createdAt"]
+    },
+    "SpinConfig": {
+      "title": "SpinConfig",
+      "description": "Dynamic Daily Spin & Win configuration managed by Admin",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "dailySpins": { "type": "integer" },
+        "adsRequiredPerSpin": { "type": "integer" },
+        "productionRewardedAdUnitId": { "type": "string" },
+        "rewards": { "type": "array" },
+        "allowedRewardAmounts": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "SpinRecord": {
+      "title": "SpinRecord",
+      "description": "Immutable verified Daily Spin & Win result record",
+      "type": "object",
+      "properties": {
+        "spinId": { "type": "string" },
+        "transactionId": { "type": "string" },
+        "sessionId": { "type": "string" },
+        "userId": { "type": "string" },
+        "spinNumber": { "type": "integer" },
+        "rewardAmount": { "type": "number" },
+        "adsWatched": { "type": "integer" },
+        "dateKey": { "type": "string" },
+        "status": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["spinId", "transactionId", "userId", "spinNumber", "rewardAmount", "status", "createdAt"]
+    },
+    "SliderBanner": {
+      "title": "SliderBanner",
+      "description": "Home screen 16:9 promotional slider banner managed by Admin",
+      "type": "object",
+      "properties": {
+        "imageUrl": { "type": "string", "description": "Valid Firebase Storage download URL (1920x1080 / 16:9)" },
+        "title": { "type": "string", "description": "Optional banner heading" },
+        "subtitle": { "type": "string", "description": "Optional banner subtitle" },
+        "isActive": { "type": "boolean", "description": "Whether slider is active and visible in User App" },
+        "sortOrder": { "type": "integer", "description": "Ascending display order" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last update server timestamp" }
+      },
+      "required": ["imageUrl", "isActive", "sortOrder"]
+    },
+    "FcmTokenRecord": {
+      "title": "FcmTokenRecord",
+      "description": "Per-device Firebase Cloud Messaging token registration record",
+      "type": "object",
+      "properties": {
+        "token": { "type": "string", "description": "FCM registration token" },
+        "platform": { "type": "string", "description": "Device platform ('android')" },
+        "active": { "type": "boolean", "description": "Whether this device token is active for the user" },
+        "deviceId": { "type": "string", "description": "App installation identifier" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of token sync" }
+      },
+      "required": ["token", "platform", "active"]
+    },
+    "ConsentRecord": {
+      "title": "ConsentRecord",
+      "description": "DPDP user privacy and optional marketing consent record",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "privacyPolicyAccepted": { "type": "boolean" },
+        "termsAccepted": { "type": "boolean" },
+        "marketingConsent": { "type": "boolean" },
+        "notificationConsent": { "type": "boolean" },
+        "consentVersion": { "type": "string" },
+        "acceptedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "withdrawnAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "privacyPolicyAccepted", "termsAccepted", "marketingConsent", "notificationConsent", "consentVersion"]
+    },
+    "DataRequest": {
+      "title": "DataRequest",
+      "description": "DPDP user data access, correction, or account deletion request processed by server/admin",
+      "type": "object",
+      "properties": {
+        "requestId": { "type": "string" },
+        "userId": { "type": "string" },
+        "type": { "type": "string", "description": "ACCESS, CORRECTION, or DELETION" },
+        "status": { "type": "string", "description": "PENDING, PROCESSING, COMPLETED, or REJECTED" },
+        "requestedField": { "type": "string", "description": "Permitted profile field key for CORRECTION only" },
+        "currentValue": { "type": "string" },
+        "requestedValue": { "type": "string" },
+        "reason": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "completedAt": { "type": "string", "format": "date-time" },
+        "processedBy": { "type": "string" }
+      },
+      "required": ["requestId", "userId", "type", "status", "createdAt"]
+    },
+    "NotificationPreference": {
+      "title": "NotificationPreference",
+      "description": "Per-user granular notification category controls",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "tournamentNotifications": { "type": "boolean" },
+        "matchNotifications": { "type": "boolean" },
+        "paymentNotifications": { "type": "boolean" },
+        "securityNotifications": { "type": "boolean" },
+        "promotionalNotifications": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "tournamentNotifications", "matchNotifications", "paymentNotifications", "securityNotifications", "promotionalNotifications"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Registered tournament gamer profiles"
+    },
+    "/users/{userId}/fcmTokens/{tokenId}": {
+      "schema": { "$ref": "#/entities/FcmTokenRecord" },
+      "description": "Multi-device FCM registration tokens for push notifications"
+    },
+    "/wallets/{userId}": {
+      "schema": { "$ref": "#/entities/Wallet" },
+      "description": "User partitioned wallet"
+    },
+    "/tournaments/{tournamentId}": {
+      "schema": { "$ref": "#/entities/Tournament" },
+      "description": "Tournament matches"
+    },
+    "/registrations/{registrationId}": {
+      "schema": { "$ref": "#/entities/Registration" },
+      "description": "Tournament join registrations"
+    },
+    "/deposits/{depositId}": {
+      "schema": { "$ref": "#/entities/Deposit" },
+      "description": "Deposit requests"
+    },
+    "/withdrawals/{withdrawalId}": {
+      "schema": { "$ref": "#/entities/Withdrawal" },
+      "description": "Cashout withdrawal requests"
+    },
+    "/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "Wallet transaction history"
+    },
+    "/kyc/{userId}": {
+      "schema": { "$ref": "#/entities/Kyc" },
+      "description": "KYC identity documents"
+    },
+    "/killProofs/{proofId}": {
+      "schema": { "$ref": "#/entities/KillProof" },
+      "description": "Match result kill proofs"
+    },
+    "/appSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/AppSetting" },
+      "description": "Global application configuration"
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Authorized administrator records"
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "In-app alerts and notifications"
+    },
+    "/spin_config/{configId}": {
+      "schema": { "$ref": "#/entities/SpinConfig" },
+      "description": "Admin-managed Daily Spin & Win limits, ad counts, and weighted rewards"
+    },
+    "/spins/{spinId}": {
+      "schema": { "$ref": "#/entities/SpinRecord" },
+      "description": "Verified Daily Spin & Win spin records"
+    },
+    "/sliders/{sliderId}": {
+      "schema": { "$ref": "#/entities/SliderBanner" },
+      "description": "Admin-managed Home 16:9 sliders/banners synced in real time to User App"
+    },
+    "/consents/{userId}": {
+      "schema": { "$ref": "#/entities/ConsentRecord" },
+      "description": "DPDP user privacy and optional marketing consent records"
+    },
+    "/notificationPreferences/{userId}": {
+      "schema": { "$ref": "#/entities/NotificationPreference" },
+      "description": "Granular user notification category preferences"
+    },
+    "/dataRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/DataRequest" },
+      "description": "DPDP ACCESS, CORRECTION, and DELETION requests"
+    }
+  }
+}

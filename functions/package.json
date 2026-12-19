@@ -1,0 +1,16 @@
+{
+  "name": "moin-battle-functions",
+  "description": "MOIN BATTLE secure esports tournament, wallet, Manual UPI, anti-abuse, and Play Integrity backend (asia-south1)",
+  "private": true,
+  "engines": {
+    "node": "20"
+  },
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test matchJoinService.test.js backendAudit.test.js securityService.test.js slotInviteService.test.js paymentGatewayService.test.js"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.1",
+    "firebase-functions": "^6.1.1"
+  }
+}

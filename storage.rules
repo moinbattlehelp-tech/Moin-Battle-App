@@ -1,0 +1,114 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Deny-by-default for all unauthenticated or unrecognized paths
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isActiveAdminDoc(p) {
+      return firestore.exists(p) &&
+        firestore.get(p).data.get('active', true) != false &&
+        firestore.get(p).data.get('isActive', true) != false &&
+        firestore.get(p).data.get('disabled', false) != true &&
+        firestore.get(p).data.get('isBlocked', false) != true;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.token.get('admin', false) == true ||
+        request.auth.token.get('role', '') in ['admin', 'ADMIN', 'superadmin', 'SUPERADMIN', 'super_admin', 'SUPER_ADMIN'] ||
+        ('email' in request.auth.token && request.auth.token.email is string && (
+          request.auth.token.email.lower() in ['allgaming95110@gmail.com', 'moinbattlehelp@gmail.com']
+        )) ||
+        isActiveAdminDoc(/databases/(default)/documents/admins/$(request.auth.uid)) ||
+        isActiveAdminDoc(/databases/(default)/documents/adminUsers/$(request.auth.uid)) ||
+        isActiveAdminDoc(/databases/(default)/documents/admin_users/$(request.auth.uid)) ||
+        (firestore.exists(/databases/(default)/documents/users/$(request.auth.uid)) &&
+          firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.get('isBlocked', false) != true &&
+          firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.get('role', '') in ['admin', 'ADMIN', 'superadmin', 'SUPERADMIN', 'super_admin', 'SUPER_ADMIN']) ||
+        ('email' in request.auth.token &&
+          request.auth.token.email is string &&
+          request.auth.token.get('email_verified', false) == true &&
+          isActiveAdminDoc(/databases/(default)/documents/admins/$(request.auth.token.email.lower())))
+      );
+    }
+
+    function isValidImageUpload() {
+      return request.resource != null &&
+        request.resource.size > 0 &&
+        request.resource.size <= 5 * 1024 * 1024 &&
+        request.resource.contentType != null &&
+        request.resource.contentType.matches('image/(png|jpeg|jpg|webp)');
+    }
+
+    // Strict filename validation: blocks executables (.apk, .dex, .jar, .so, .exe, .sh),
+    // script/markup vectors (.svg, .html, .js), and path traversal segments.
+    function isSafeImageFileName(fileName) {
+      return fileName is string &&
+        fileName.size() >= 5 &&
+        fileName.size() <= 128 &&
+        !fileName.matches('.*\\.\\..*') &&
+        fileName.lower().matches('^[a-z0-9._-]+\\.(png|jpg|jpeg|webp)$');
+    }
+
+    // Manual UPI payment screenshots: immutable owner create-only (resource == null blocks overwrites, max 5MB image), owner + admin read, admin-only delete
+    match /deposit_screenshots/{userId}/{fileName} {
+      allow read: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow create: if isSignedIn() && request.auth.uid == userId && resource == null && isValidImageUpload() && isSafeImageFileName(fileName);
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
+    match /payment_screenshots/{userId}/{fileName} {
+      allow read: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow create: if isSignedIn() && request.auth.uid == userId && resource == null && isValidImageUpload() && isSafeImageFileName(fileName);
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
+    // Kill proofs disabled (no user uploads permitted)
+    match /kill_proofs/{userId}/{fileName} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // KYC documents: strictly private to owner and admin; immutable create-only (resource == null blocks overwrites)
+    match /kyc/{userId}/{fileName} {
+      allow read: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow create: if isSignedIn() && request.auth.uid == userId && resource == null && isValidImageUpload() && isSafeImageFileName(fileName);
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
+    // User profile avatars: signed-in read, owner-scoped safe image upload
+    match /avatars/{userId}/{fileName} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() && request.auth.uid == userId && isValidImageUpload() && isSafeImageFileName(fileName);
+      allow delete: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+    }
+
+    // Admin-managed promotional assets (sliders, posters, UPI QR codes)
+    match /sliders/{allPaths=**} {
+      allow read: if isSignedIn();
+      allow create, update: if isAdmin() && isValidImageUpload();
+      allow delete: if isAdmin();
+    }
+
+    match /posters/{allPaths=**} {
+      allow read: if isSignedIn();
+      allow create, update: if isAdmin() && isValidImageUpload();
+      allow delete: if isAdmin();
+    }
+
+    match /qr_codes/{allPaths=**} {
+      allow read: if isSignedIn();
+      allow create, update: if isAdmin() && isValidImageUpload();
+      allow delete: if isAdmin();
+    }
+  }
+}

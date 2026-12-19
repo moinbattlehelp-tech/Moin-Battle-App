@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "764186884989",
+    "firebase_url": "https://moinbattle-default-rtdb.firebaseio.com",
+    "project_id": "moinbattle",
+    "storage_bucket": "moinbattle.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:764186884989:android:cd2d7703631025957cea14",
+        "android_client_info": {
+          "package_name": "moin.battle.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "764186884989-rtun4gjrbs6csa4f6lkr6tdcpm0q32o6.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "moin.battle.app",
+            "certificate_hash": "b0e35cc76963d471c3514ad5aca4c5daf75aca39"
+          }
+        },
+        {
+          "client_id": "764186884989-v1voiljou82nevgjfmppsrnioqlaipvm.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDxc3MGGsPIJk1hxqoi7hY8fkxh7Xyk1XA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "764186884989-v1voiljou82nevgjfmppsrnioqlaipvm.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

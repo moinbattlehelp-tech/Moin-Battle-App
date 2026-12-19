@@ -1,0 +1,1855 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default deny all access
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Helper functions
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdminDocActive(d) {
+      return d.get('active', true) != false &&
+        d.get('isActive', true) != false &&
+        d.get('disabled', false) != true &&
+        d.get('isBlocked', false) != true;
+    }
+
+    function isActiveAdminPath(p) {
+      return exists(p) && isAdminDocActive(get(p).data);
+    }
+
+    function isAdminEmailDocLookup(em) {
+      return isActiveAdminPath(/databases/$(database)/documents/admins/$(em)) ||
+        isActiveAdminPath(/databases/$(database)/documents/adminUsers/$(em)) ||
+        isActiveAdminPath(/databases/$(database)/documents/admin_users/$(em));
+    }
+
+    function isAdminTokenFast() {
+      return isSignedIn() && (
+        request.auth.token.get('admin', false) == true ||
+        request.auth.token.get('role', '') in ['admin', 'ADMIN', 'superadmin', 'SUPERADMIN', 'super_admin', 'SUPER_ADMIN'] ||
+        ('email' in request.auth.token && request.auth.token.email is string &&
+          request.auth.token.email.lower() in ['allgaming95110@gmail.com', 'moinbattlehelp@gmail.com'])
+      );
+    }
+
+    function hasAdminUserDocRole(uData) {
+      return uData.get('role', '') in ['admin', 'ADMIN', 'superadmin', 'SUPERADMIN', 'super_admin', 'SUPER_ADMIN'] ||
+        uData.get('isAdmin', false) == true;
+    }
+
+    function isAdminDocFallbackUid(uid) {
+      let uPath = /databases/$(database)/documents/users/$(uid);
+      let uHas = exists(uPath);
+      let uData = uHas ? get(uPath).data : {};
+      return (!uHas || !isBlockedUserData(uData)) && (
+        (uHas && hasAdminUserDocRole(uData)) ||
+        isActiveAdminPath(/databases/$(database)/documents/admins/$(uid)) ||
+        isActiveAdminPath(/databases/$(database)/documents/adminUsers/$(uid)) ||
+        isActiveAdminPath(/databases/$(database)/documents/admin_users/$(uid)) ||
+        ('email' in request.auth.token &&
+          request.auth.token.email is string &&
+          request.auth.token.get('email_verified', false) == true &&
+          isAdminEmailDocLookup(request.auth.token.email.lower()))
+      );
+    }
+
+    function isAdminDocFallback() {
+      return isSignedIn() && isAdminDocFallbackUid(request.auth.uid);
+    }
+
+    function isAdmin() {
+      return isAdminTokenFast() || isAdminDocFallback();
+    }
+
+    function isTestUserData(data) {
+      return data.get('isTestUser', false) == true ||
+        data.get('testUser', false) == true ||
+        data.get('accountType', 'REAL') in ['TEST', 'test', 'TEST_USER', 'test_user', 'DEMO', 'demo', 'SANDBOX', 'sandbox'] ||
+        data.get('userType', 'REAL') in ['TEST', 'test', 'TEST_USER', 'test_user', 'DEMO', 'demo', 'SANDBOX', 'sandbox'] ||
+        data.get('role', 'user') in ['test', 'TEST', 'test_user', 'TEST_USER', 'tester', 'demo'];
+    }
+
+    function isTestUserUid(uid) {
+      let userPath = /databases/$(database)/documents/users/$(uid);
+      return exists(userPath) && isTestUserData(get(userPath).data);
+    }
+
+    function isTestUser() {
+      return isSignedIn() && isTestUserUid(request.auth.uid);
+    }
+
+    function isBlockedUserData(data) {
+      return data.get('isBlocked', false) == true ||
+        data.get('accountStatus', 'active') in ['blocked', 'BLOCKED', 'Blocked', 'suspended', 'SUSPENDED', 'banned', 'BANNED'] ||
+        data.get('status', 'active') in ['blocked', 'BLOCKED', 'Blocked', 'suspended', 'SUSPENDED', 'banned', 'BANNED'];
+    }
+
+    function isBlockedUserUid(uid) {
+      let userPath = /databases/$(database)/documents/users/$(uid);
+      return exists(userPath) && isBlockedUserData(get(userPath).data);
+    }
+
+    function isBlockedUser() {
+      return isSignedIn() && isBlockedUserUid(request.auth.uid);
+    }
+
+    function isActiveRealUserUid(uid) {
+      let userPath = /databases/$(database)/documents/users/$(uid);
+      return !exists(userPath) || (!isBlockedUserData(get(userPath).data) && !isTestUserData(get(userPath).data));
+    }
+
+    function isActiveRealUser() {
+      return isSignedIn() && isActiveRealUserUid(request.auth.uid);
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isAllowedDepositAmount(amt) {
+      return amt is number && amt >= 1 && amt <= 500000;
+    }
+
+    function userBalanceSum(data) {
+      return ('mainBalance' in data && data.mainBalance is number ? data.mainBalance : 0) +
+        ('bonusBalance' in data && data.bonusBalance is number ? data.bonusBalance : 0) +
+        ('winningBalance' in data && data.winningBalance is number ? data.winningBalance : 0) +
+        ('winnings' in data && data.winnings is number ? data.winnings : 0) +
+        ('depositBalance' in data && data.depositBalance is number ? data.depositBalance : 0) +
+        ('walletBalance' in data && data.walletBalance is number ? data.walletBalance : 0) +
+        ('balance' in data && data.balance is number ? data.balance : 0);
+    }
+
+    function incomingBalanceSum(data) {
+      return ('mainBalance' in data && data.mainBalance is number ? data.mainBalance : 0) +
+        ('bonusBalance' in data && data.bonusBalance is number ? data.bonusBalance : 0) +
+        ('winningBalance' in data && data.winningBalance is number ? data.winningBalance : 0) +
+        ('balance' in data && data.balance is number ? data.balance : 0);
+    }
+
+    function isValidUserBalanceTransition(userId) {
+      let oldSum = userBalanceSum(existing());
+      let newSum = incomingBalanceSum(incoming());
+      let delta = newSum - oldSum;
+      return newSum <= (oldSum + 0.001) ||
+        (!isTestUser() && 'lastRedeemedPromoId' in incoming() && isValidPromoCredit(userId, delta));
+    }
+
+    function isValidWalletBalanceTransition(userId) {
+      let oldSum = userBalanceSum(existing());
+      let newSum = incomingBalanceSum(incoming());
+      let delta = newSum - oldSum;
+      return newSum <= (oldSum + 0.001) ||
+        (!isTestUser() && 'lastRedeemedPromoId' in incoming() && isValidPromoCredit(userId, delta));
+    }
+
+    function numOrZero(d, k) {
+      return (k in d && d[k] is number) ? d[k] : 0;
+    }
+
+    function preservesPromoList(k, cur, inc) {
+      return cur.get(k, null) == inc.get(k, null) || (
+        (k in inc) && inc[k] is list && (
+          (!(k in cur) || !(cur[k] is list))
+            ? (inc[k].size() == 1 && inc[k][0] == request.auth.uid)
+            : (inc[k].size() == cur[k].size() + 1 &&
+               inc[k][cur[k].size()] == request.auth.uid &&
+               (cur[k].size() == 0 || inc[k][0] == cur[k][0]))
+        )
+      );
+    }
+
+    function parseStrNum(s) {
+      let c = s.replace('(^[^0-9]+|[^0-9.]+$)', '').replace('[^0-9.]', '');
+      return c.matches('^[0-9]+(\\.[0-9]+)?$') ? float(c) : 0;
+    }
+
+    function hasRawNum(d, k) {
+      return (k in d) && ((d[k] is number) || (d[k] is string && d[k].matches('.*[0-9].*')));
+    }
+
+    function hasPosNum(d, k) {
+      return (k in d) && ((d[k] is number && d[k] > 0) || (d[k] is string && d[k].matches('.*[1-9].*')));
+    }
+
+    function hasRawPosSlot(d, k) {
+      return (k in d) && ((d[k] is number && d[k] >= 1) || (d[k] is string && d[k].matches('.*[1-9].*')));
+    }
+
+    function safeNumVal(v) {
+      return (v is number) ? (v > 0 ? v : 0) : ((v is string) ? parseStrNum(v) : 0);
+    }
+
+    function safeIntVal(v, defVal) {
+      return (v is number) ? int(v) : ((v is string && v.matches('.*[0-9].*')) ? int(parseStrNum(v)) : defVal);
+    }
+
+    function promoReward(d) {
+      let r = hasPosNum(d, 'rewardAmount') ? d['rewardAmount']
+        : hasPosNum(d, 'bonusAmount') ? d['bonusAmount']
+        : hasPosNum(d, 'amount') ? d['amount']
+        : hasPosNum(d, 'reward') ? d['reward']
+        : hasPosNum(d, 'value') ? d['value']
+        : hasPosNum(d, 'bonus') ? d['bonus']
+        : hasPosNum(d, 'cashAmount') ? d['cashAmount']
+        : hasPosNum(d, 'discountAmount') ? d['discountAmount'] : 0;
+      return safeNumVal(r);
+    }
+
+    function isPromoEnabled(d) {
+      return d.get('enabled', true) != false &&
+        d.get('isActive', true) != false &&
+        d.get('active', true) != false &&
+        d.get('disabled', false) != true &&
+        d.get('isDisabled', false) != true &&
+        (!('status' in d) || !(d.status is string) ||
+          !(d.status.trim().lower() in ['disabled', 'inactive', 'paused', 'expired', 'revoked']));
+    }
+
+    function promoUsageLimitOrMax(d) {
+      return ('userLimit' in d && d.userLimit is number && d.userLimit > 0) ? d.userLimit
+        : ('usageLimit' in d && d.usageLimit is number && d.usageLimit > 0) ? d.usageLimit
+        : ('maxUses' in d && d.maxUses is number && d.maxUses > 0) ? d.maxUses
+        : ('maxRedemptions' in d && d.maxRedemptions is number && d.maxRedemptions > 0) ? d.maxRedemptions
+        : ('maxLimit' in d && d.maxLimit is number && d.maxLimit > 0) ? d.maxLimit
+        : ('totalLimit' in d && d.totalLimit is number && d.totalLimit > 0) ? d.totalLimit
+        : ('limit' in d && d.limit is number && d.limit > 0) ? d.limit
+        : 999999999;
+    }
+
+    function promoUsedCount(d) {
+      let c1 = ('redemptionCount' in d && d.redemptionCount is number) ? d.redemptionCount : 0;
+      let c2 = ('usedCount' in d && d.usedCount is number) ? d.usedCount : 0;
+      let c3 = ('usageCount' in d && d.usageCount is number) ? d.usageCount : 0;
+      let c4 = ('redeemedCount' in d && d.redeemedCount is number) ? d.redeemedCount : 0;
+      let m12 = c1 >= c2 ? c1 : c2;
+      let m34 = c3 >= c4 ? c3 : c4;
+      return m12 >= m34 ? m12 : m34;
+    }
+
+    function promoPerUserLimit(d) {
+      return ('perUserLimit' in d && d.perUserLimit is number && d.perUserLimit > 0) ? d.perUserLimit
+        : ('maxUsesPerUser' in d && d.maxUsesPerUser is number && d.maxUsesPerUser > 0) ? d.maxUsesPerUser
+        : ('userMaxUses' in d && d.userMaxUses is number && d.userMaxUses > 0) ? d.userMaxUses
+        : 1;
+    }
+
+    function promoHasUser(d, userId) {
+      return ('usedByUsers' in d && d.usedByUsers is list && userId in d.usedByUsers) ||
+        ('usedBy' in d && d.usedBy is list && userId in d.usedBy) ||
+        ('redeemedBy' in d && d.redeemedBy is list && userId in d.redeemedBy) ||
+        ('redeemedUsers' in d && d.redeemedUsers is list && userId in d.redeemedUsers);
+    }
+
+    function isValidPromoRedemptionBody(cur, inc) {
+      let curUsed = promoUsedCount(cur);
+      return isActiveRealUser() &&
+        isPromoEnabled(cur) &&
+        promoReward(cur) > 0 &&
+        (promoPerUserLimit(cur) > 1 || !promoHasUser(cur, request.auth.uid)) &&
+        promoHasUser(inc, request.auth.uid) &&
+        preservesPromoList('usedByUsers', cur, inc) &&
+        preservesPromoList('usedBy', cur, inc) &&
+        preservesPromoList('redeemedBy', cur, inc) &&
+        preservesPromoList('redeemedUsers', cur, inc) &&
+        curUsed < promoUsageLimitOrMax(cur) &&
+        promoUsedCount(inc) == curUsed + 1;
+    }
+
+    function isValidPromoRedemptionUpdate() {
+      let cur = existing();
+      let inc = incoming();
+      return isSignedIn() &&
+        inc.diff(cur).affectedKeys().hasOnly([
+          'usedByUsers', 'usedBy', 'redeemedBy', 'redeemedUsers',
+          'redemptionCount', 'usedCount', 'usageCount', 'redeemedCount', 'updatedAt'
+        ]) &&
+        isValidPromoRedemptionBody(cur, inc);
+    }
+
+    function checkPromoAfterDelta(pBefore, pAfter, userId) {
+      return promoHasUser(pAfter, userId) &&
+        (pAfter.get('updatedAt', null) == request.time || pAfter != pBefore);
+    }
+
+    function isValidPromoCreditAtPath(userId, delta, promoPath) {
+      let promoBefore = get(promoPath).data;
+      let reward = promoReward(promoBefore);
+      return reward > 0 &&
+        delta <= (reward * 2 + 0.01) &&
+        checkPromoAfterDelta(promoBefore, getAfter(promoPath).data, userId);
+    }
+
+    function isValidPromoCreditDoc(userId, delta, promoId) {
+      let camelPath = /databases/$(database)/documents/promoCodes/$(promoId);
+      let snakePath = /databases/$(database)/documents/promo_codes/$(promoId);
+      let pPath = (exists(camelPath) && getAfter(camelPath).data != get(camelPath).data) ? camelPath : snakePath;
+      return exists(pPath) && isValidPromoCreditAtPath(userId, delta, pPath);
+    }
+
+    function isValidPromoCredit(userId, delta) {
+      return delta > 0 &&
+        'lastRedeemedPromoId' in incoming() &&
+        incoming().lastRedeemedPromoId is string &&
+        incoming().lastRedeemedPromoId.size() > 0 &&
+        isValidPromoCreditDoc(userId, delta, incoming().lastRedeemedPromoId);
+    }
+
+    function checkPromoAggBalances(inc, changed, newSum) {
+      return (!('balance' in changed) || (inc.balance is number && math.abs(inc.balance - newSum) <= 0.01)) &&
+        (!('totalBalance' in changed) || (inc.totalBalance is number && math.abs(inc.totalBalance - newSum) <= 0.01)) &&
+        (!('walletBalance' in changed) || (inc.walletBalance is number && math.abs(inc.walletBalance - newSum) <= 0.01));
+    }
+
+    function checkPromoDocAndReward(userId, pPath, credited) {
+      let pBefore = get(pPath).data;
+      let pAfter = getAfter(pPath).data;
+      return pAfter != pBefore &&
+        promoHasUser(pAfter, userId) &&
+        credited > 0 &&
+        math.abs(credited - promoReward(pBefore)) <= 0.01;
+    }
+
+    function checkPromoWalletBuckets(cur, inc, changed, userId, promoId) {
+      let oM = walletMainVal(cur);
+      let oB = walletBonusVal(cur);
+      let nM = ('mainBalance' in inc && inc.mainBalance is number) ? inc.mainBalance : 0;
+      let nB = ('bonusBalance' in inc && inc.bonusBalance is number) ? inc.bonusBalance : 0;
+      let nW = ('winningBalance' in inc && inc.winningBalance is number) ? inc.winningBalance : 0;
+      let credited = (nM + nB) - (oM + oB);
+      let camelPath = /databases/$(database)/documents/promoCodes/$(promoId);
+      let snakePath = /databases/$(database)/documents/promo_codes/$(promoId);
+      let pPath = (exists(camelPath) && getAfter(camelPath).data != get(camelPath).data) ? camelPath : snakePath;
+      return nM >= 0 && nB >= 0 && nW >= 0 &&
+        nM >= oM - 0.01 && nB >= oB - 0.01 &&
+        math.abs(nW - walletWinVal(cur)) <= 0.01 &&
+        (!('balance' in changed || 'totalBalance' in changed || 'walletBalance' in changed) ||
+          checkPromoAggBalances(inc, changed, nM + nB + nW)) &&
+        exists(pPath) &&
+        checkPromoDocAndReward(userId, pPath, credited);
+    }
+
+    // Atomic promo wallet credit: blocked/test eligibility & usedCount+1 are enforced atomically
+    // by the coupled promoCodes/promo_codes update verified via checkPromoDocAndReward.
+    function isValidWalletPromoCreditUpdate(userId) {
+      let cur = existing();
+      let inc = incoming();
+      let changed = inc.diff(cur).affectedKeys();
+      return isOwner(userId) &&
+        changed.hasOnly([
+          'mainBalance', 'bonusBalance', 'winningBalance',
+          'balance', 'totalBalance', 'walletBalance',
+          'userId', 'uid', 'lastRedeemedPromoId', 'updatedAt'
+        ]) &&
+        (!('userId' in inc) || inc.userId == null || inc.userId == userId) &&
+        (!('uid' in inc) || inc.uid == null || inc.uid == userId) &&
+        ('lastRedeemedPromoId' in inc) && inc.lastRedeemedPromoId is string && inc.lastRedeemedPromoId.size() > 0 &&
+        checkPromoWalletBuckets(cur, inc, changed, userId, inc.lastRedeemedPromoId);
+    }
+
+    function isValidWalletPromoCreditCreate(userId) {
+      let inc = incoming();
+      let nM = ('mainBalance' in inc && inc.mainBalance is number) ? inc.mainBalance : 0;
+      let nB = ('bonusBalance' in inc && inc.bonusBalance is number) ? inc.bonusBalance : 0;
+      let nW = ('winningBalance' in inc && inc.winningBalance is number) ? inc.winningBalance : 0;
+      let credited = nM + nB;
+      let promoId = ('lastRedeemedPromoId' in inc && inc.lastRedeemedPromoId is string) ? inc.lastRedeemedPromoId : '';
+      let camelPath = /databases/$(database)/documents/promoCodes/$(promoId);
+      let snakePath = /databases/$(database)/documents/promo_codes/$(promoId);
+      let pPath = (exists(camelPath) && getAfter(camelPath).data != get(camelPath).data) ? camelPath : snakePath;
+      return isOwner(userId) &&
+        inc.keys().hasOnly([
+          'id', 'userId', 'uid', 'mainBalance', 'bonusBalance', 'winningBalance',
+          'totalDeposited', 'totalWithdrawn', 'totalWon',
+          'lastRedeemedPromoId', 'updatedAt'
+        ]) &&
+        inc.get('userId', '') == userId &&
+        inc.get('totalDeposited', 0) == 0 &&
+        inc.get('totalWithdrawn', 0) == 0 &&
+        inc.get('totalWon', 0) == 0 &&
+        nM >= 0 && nB >= 0 && nW == 0 &&
+        credited > 0 &&
+        promoId.size() > 0 &&
+        exists(pPath) &&
+        checkPromoDocAndReward(userId, pPath, credited);
+    }
+
+    function checkWalletPromoDeltaTx(wPath, promoId, amount) {
+      let wAfter = getAfter(wPath).data;
+      let aM = ('mainBalance' in wAfter && wAfter.mainBalance is number) ? wAfter.mainBalance : 0;
+      let aB = ('bonusBalance' in wAfter && wAfter.bonusBalance is number) ? wAfter.bonusBalance : 0;
+      let oSum = exists(wPath) ? (walletMainVal(get(wPath).data) + walletBonusVal(get(wPath).data)) : 0;
+      return wAfter.get('lastRedeemedPromoId', '') == promoId &&
+        (!exists(wPath) || wAfter.get('updatedAt', null) == request.time || wAfter != get(wPath).data) &&
+        math.abs(((aM + aB) - oSum) - amount) <= 0.001;
+    }
+
+    function isValidPromoTransactionCreate(txId) {
+      let inc = incoming();
+      let wPath = /databases/$(database)/documents/wallets/$(request.auth.uid);
+      return isSignedIn() &&
+        inc.get('userId', '') == request.auth.uid &&
+        inc.get('status', '') == 'SUCCESS' &&
+        ('amount' in inc) && inc.amount is number && inc.amount > 0 &&
+        ('promoId' in inc) && inc.promoId is string && inc.promoId.size() > 0 &&
+        (txId == 'promo_' + inc.promoId + '_' + request.auth.uid ||
+         txId.matches('^promo_.+_' + request.auth.uid + '_[0-9]+$')) &&
+        existsAfter(wPath) &&
+        checkWalletPromoDeltaTx(wPath, inc.promoId, inc.amount);
+    }
+
+    function isValidReferralWalletCredit(targetUserId) {
+      let refPath = /databases/$(database)/documents/referrals/$(request.auth.uid);
+      let refAfter = existsAfter(refPath) ? getAfter(refPath).data : {};
+      let existingBonus = ('bonusBalance' in existing() && existing().bonusBalance is number) ? existing().bonusBalance : 0;
+      let incomingBonus = ('bonusBalance' in incoming() && incoming().bonusBalance is number) ? incoming().bonusBalance : 0;
+      return isSignedIn() &&
+        request.auth.uid != targetUserId &&
+        !exists(refPath) &&
+        existsAfter(refPath) &&
+        refAfter.get('referredUserId', '') == request.auth.uid &&
+        refAfter.get('referrerId', '') == targetUserId &&
+        refAfter.get('rewardAmount', 0) == 5 &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['bonusBalance', 'updatedAt']) &&
+        (incomingBonus - existingBonus) >= 4.99 &&
+        (incomingBonus - existingBonus) <= 5.01;
+    }
+
+    function isValidReferralTransaction() {
+      let refPath = /databases/$(database)/documents/referrals/$(request.auth.uid);
+      let refAfter = existsAfter(refPath) ? getAfter(refPath).data : {};
+      return isSignedIn() &&
+        !exists(refPath) &&
+        existsAfter(refPath) &&
+        refAfter.get('referredUserId', '') == request.auth.uid &&
+        refAfter.get('referrerId', '') == incoming().get('userId', '') &&
+        incoming().get('type', '') == 'REFERRAL_BONUS' &&
+        incoming().get('amount', 0) == 5 &&
+        incoming().get('status', '') == 'SUCCESS';
+    }
+
+    function isValidOwnerUserCreate(userId) {
+      let inc = request.resource.data;
+      return isOwner(userId) &&
+        (!('userId' in inc) || inc.userId == userId) &&
+        (!('uid' in inc) || inc.uid == userId) &&
+        (!('email' in inc) || inc.email is string) &&
+        inc.get('role', 'user') == 'user' &&
+        inc.get('isAdmin', false) == false &&
+        inc.get('isBlocked', false) == false &&
+        inc.get('accountStatus', 'active') == 'active' &&
+        inc.get('blockReason', '') in ['', null] &&
+        !('blockedAt' in inc) &&
+        !('blockedBy' in inc) &&
+        inc.get('isTestUser', false) == false &&
+        inc.get('testUser', false) == false &&
+        inc.get('accountType', 'REAL') == 'REAL' &&
+        inc.get('otpVerified', false) == false &&
+        inc.get('kycStatus', '') in ['none', 'NONE', 'unverified', 'UNVERIFIED', 'not_submitted', 'NOT_SUBMITTED', ''] &&
+        inc.get('mainBalance', 0) == 0 &&
+        inc.get('winningBalance', 0) == 0 &&
+        inc.get('winnings', 0) == 0 &&
+        inc.get('depositBalance', 0) == 0 &&
+        inc.get('bonusBalance', 0) == 0 &&
+        inc.get('balance', 0) == 0 &&
+        inc.get('walletBalance', 0) == 0 &&
+        inc.get('matchesPlayed', 0) == 0 &&
+        inc.get('totalWins', 0) == 0 &&
+        inc.get('kills', 0) == 0 &&
+        inc.get('totalKills', 0) == 0 &&
+        inc.get('totalDeposited', 0) == 0 &&
+        inc.get('totalWon', 0) == 0 &&
+        inc.get('totalWithdrawn', 0) == 0;
+    }
+
+    function isValidOwnerUserUpdate(userId) {
+      let inc = request.resource.data;
+      let cur = resource.data;
+      let changed = inc.diff(cur).affectedKeys();
+      return isOwner(userId) &&
+        !isBlockedUserData(cur) &&
+        (!('userId' in inc) || inc.userId == userId) &&
+        (!('uid' in inc) || inc.uid == userId) &&
+        changed.hasOnly([
+          'userId', 'uid', 'email', 'fullName', 'name', 'ffName', 'freeFireName', 'ffNameLastChangedAt',
+          'ffUid', 'freeFireUid', 'mobileNumber', 'phone', 'avatarUrl',
+          'referralCode', 'referralCodeUpper', 'referredBy',
+          'createdAt', 'updatedAt', 'emailVerified',
+          'fcmTokens', 'fcmToken', 'kycStatus'
+        ]) &&
+        (
+          !('kycStatus' in changed) || (
+            inc.get('kycStatus', '') == 'pending' &&
+            !(cur.get('kycStatus', '') in ['verified', 'VERIFIED', 'approved', 'APPROVED']) &&
+            exists(/databases/$(database)/documents/kyc/$(userId))
+          )
+        ) &&
+        (
+          !('ffUid' in changed) ||
+          inc.get('ffUid', '') == cur.get('ffUid', '') ||
+          cur.get('ffUid', '') in ['', null]
+        ) &&
+        (
+          !('freeFireUid' in changed) ||
+          inc.get('freeFireUid', '') == cur.get('freeFireUid', '') ||
+          cur.get('freeFireUid', '') in ['', null]
+        ) &&
+        (
+          !('ffName' in changed) ||
+          inc.get('ffName', '') == cur.get('ffName', '') ||
+          cur.get('ffName', '') in ['', null, 'Player'] ||
+          cur.get('ffUid', '') in ['', null] ||
+          !('ffNameLastChangedAt' in cur) ||
+          !(cur.ffNameLastChangedAt is timestamp) ||
+          request.time >= cur.ffNameLastChangedAt + duration.value(60, 'd')
+        );
+    }
+
+    function isValidUserWithdrawalBalanceSync(userId) {
+      let inc = incoming();
+      let cur = existing();
+      let changed = inc.diff(cur).affectedKeys();
+      let wPath = /databases/$(database)/documents/wallets/$(userId);
+      return isOwner(userId) &&
+        !isBlockedUserData(cur) &&
+        !isTestUserData(cur) &&
+        changed.hasOnly(['userId', 'winningBalance', 'balance', 'walletBalance', 'updatedAt']) &&
+        inc.get('userId', userId) == userId &&
+        inc.get('updatedAt', null) == request.time &&
+        existsAfter(wPath) &&
+        getAfter(wPath).data.get('updatedAt', null) == request.time &&
+        (!('winningBalance' in changed) || (inc.winningBalance is number && inc.winningBalance >= 0 && inc.winningBalance <= walletWinVal(cur) + 0.001)) &&
+        (!('balance' in changed) || (inc.balance is number && inc.balance >= 0 && inc.balance <= (('balance' in cur && cur.balance is number) ? cur.balance : 0) + 0.001)) &&
+        (!('walletBalance' in changed) || (inc.walletBalance is number && inc.walletBalance >= 0 &&
+          inc.walletBalance <= (numOrZero(getAfter(wPath).data, 'mainBalance') + numOrZero(getAfter(wPath).data, 'bonusBalance') + numOrZero(getAfter(wPath).data, 'winningBalance')) + 0.01));
+    }
+
+    // 1. User Profiles (Least-privilege: no public/user listing to prevent PII scraping; financial & stat fields immutable from clients)
+    match /users/{userId} {
+      allow get: if isSignedIn() && (resource == null || request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdminTokenFast() || (isOwner(userId) && isValidOwnerUserCreate(userId)) || isAdminDocFallback();
+      allow update: if isAdminTokenFast() || (isOwner(userId) && (isValidOwnerUserUpdate(userId) || isValidUserWithdrawalBalanceSync(userId))) || isAdminDocFallback();
+      allow delete: if isAdmin();
+
+      // 1b. User Meta (server clock sync document)
+      match /meta/{docId} {
+        allow get, create, update: if isOwner(userId);
+      }
+
+      // 1e. Multi-Device FCM Push Registration Tokens
+      match /fcmTokens/{tokenId} {
+        allow get, list: if isOwner(userId) || isAdmin();
+        allow create, update: if (isOwner(userId) &&
+          ('token' in incoming()) &&
+          incoming().token is string &&
+          incoming().token.size() > 0 &&
+          ('platform' in incoming()) &&
+          incoming().platform == 'android' &&
+          ('active' in incoming()) &&
+          incoming().active is bool) || isAdmin();
+        allow delete: if isOwner(userId) || isAdmin();
+      }
+    }
+
+    // 1c. Privacy-Safe Email Registration Lookup (SHA-256 hash doc ID only, no PII, no list)
+    match /email_registry/{emailHash} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if isSignedIn() &&
+        emailHash.size() == 64 &&
+        incoming().keys().hasOnly(['registered', 'createdAt']) &&
+        incoming().registered == true;
+      allow update, delete: if isAdmin();
+    }
+
+    // 1g. Privacy-Safe Mobile Number Uniqueness Registry (SHA-256 hash doc ID only, 1 account per mobile, no PII, no list)
+    match /mobile_registry/{mobileHash} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if isSignedIn() &&
+        !isBlockedUser() &&
+        mobileHash.size() == 64 &&
+        incoming().keys().hasOnly(['registered', 'userId', 'createdAt']) &&
+        incoming().registered == true &&
+        incoming().userId == request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+
+    // 1h. Privacy-Safe Free Fire UID Uniqueness Registry (SHA-256 hash doc ID only, no PII, no list)
+    match /ffuid_registry/{ffUidHash} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if isSignedIn() &&
+        !isBlockedUser() &&
+        ffUidHash.size() == 64 &&
+        incoming().keys().hasOnly(['registered', 'userId', 'createdAt']) &&
+        incoming().registered == true &&
+        incoming().userId == request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+
+    // 1f. Privacy-Safe Referral Code Lookup (Exact code get-only for registration; no list, no PII)
+    match /referral_codes/{code} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if (isSignedIn() &&
+        !isBlockedUser() &&
+        code.size() >= 4 &&
+        code.size() <= 16 &&
+        incoming().keys().hasOnly(['referralCode', 'ownerName', 'referrerId', 'updatedAt']) &&
+        incoming().referralCode == code &&
+        incoming().referrerId == request.auth.uid &&
+        incoming().ownerName is string &&
+        incoming().ownerName.size() > 0 &&
+        incoming().ownerName.size() <= 60) || isAdmin();
+      allow update: if (isSignedIn() &&
+        !isBlockedUser() &&
+        existing().get('referrerId', '') == request.auth.uid &&
+        code.size() >= 4 &&
+        code.size() <= 16 &&
+        incoming().keys().hasOnly(['referralCode', 'ownerName', 'referrerId', 'updatedAt']) &&
+        incoming().referralCode == code &&
+        incoming().referrerId == request.auth.uid &&
+        incoming().ownerName is string &&
+        incoming().ownerName.size() > 0 &&
+        incoming().ownerName.size() <= 60) || isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // 1d. Backend-Only OTP Verification Store (Firebase Admin SDK / Cloud Functions only — zero client access)
+    match /otp_verifications/{otpId} {
+      allow read, write: if false;
+    }
+
+    // 1i. Atomic Match-Join Security Helpers (null-safe, schema-tolerant, low-expression, strict zero-bypass verification)
+    function safeMapField(d, k) {
+      return (k in d && d[k] is map) ? d[k] : {};
+    }
+
+    function safeListField(d, k) {
+      return (k in d && d[k] is list) ? d[k] : [];
+    }
+
+    function walletMainVal(d) {
+      let r = hasRawNum(d, 'mainBalance') ? d['mainBalance']
+        : hasRawNum(d, 'depositBalance') ? d['depositBalance']
+        : ((d.get('bonusBalance', null) != null || d.get('bonus', null) != null || d.get('winningBalance', null) != null || d.get('winnings', null) != null) ? 0
+          : hasRawNum(d, 'balance') ? d['balance']
+          : hasRawNum(d, 'walletBalance') ? d['walletBalance']
+          : hasRawNum(d, 'totalBalance') ? d['totalBalance'] : 0);
+      return safeNumVal(r);
+    }
+
+    function walletBonusVal(d) {
+      let r = hasRawNum(d, 'bonusBalance') ? d['bonusBalance'] : (hasRawNum(d, 'bonus') ? d['bonus'] : 0);
+      return safeNumVal(r);
+    }
+
+    function walletWinVal(d) {
+      let r = hasRawNum(d, 'winningBalance') ? d['winningBalance'] : (hasRawNum(d, 'winnings') ? d['winnings'] : 0);
+      return safeNumVal(r);
+    }
+
+    function matchTrustedEntryFee(d) {
+      let r = hasRawNum(d, 'entryFee') ? d['entryFee']
+        : hasRawNum(d, 'entry_fee') ? d['entry_fee']
+        : hasRawNum(d, 'fee') ? d['fee']
+        : hasRawNum(d, 'price') ? d['price']
+        : hasRawNum(d, 'matchFee') ? d['matchFee']
+        : hasRawNum(d, 'match_fee') ? d['match_fee']
+        : hasRawNum(d, 'joinFee') ? d['joinFee']
+        : hasRawNum(d, 'join_fee') ? d['join_fee']
+        : hasRawNum(d, 'entryAmount') ? d['entryAmount']
+        : hasRawNum(d, 'entry_amount') ? d['entry_amount'] : 0;
+      return safeNumVal(r);
+    }
+
+    function matchTrustedTotalSlots(d) {
+      let r = hasRawPosSlot(d, 'totalSlots') ? d['totalSlots']
+        : hasRawPosSlot(d, 'total_slots') ? d['total_slots']
+        : hasRawPosSlot(d, 'slots') ? d['slots']
+        : hasRawPosSlot(d, 'maxSlots') ? d['maxSlots']
+        : hasRawPosSlot(d, 'max_slots') ? d['max_slots']
+        : hasRawPosSlot(d, 'capacity') ? d['capacity']
+        : hasRawPosSlot(d, 'maxPlayers') ? d['maxPlayers']
+        : hasRawPosSlot(d, 'max_players') ? d['max_players'] : 48;
+      let n = safeIntVal(r, 48);
+      return n >= 1 ? n : 48;
+    }
+
+    function isMatchOpenForJoin(d) {
+      return d.get('roomReleased', false) != true &&
+        d.get('registrationOpen', true) != false &&
+        d.get('isRegistrationOpen', true) != false &&
+        (!('status' in d) || !(d.status is string) || !(d.status.trim().lower() in [
+          'completed', 'finished', 'ended', 'done',
+          'cancelled', 'canceled', 'live', 'ongoing',
+          'started', 'running', 'in_progress', 'closed', 'registration_closed'
+        ]));
+    }
+
+    function checkWalletAggBalances(wAfter, newSum) {
+      return (!('balance' in wAfter) || (wAfter.balance is number && math.abs(wAfter.balance - newSum) <= 0.01)) &&
+        (!('totalBalance' in wAfter) || (wAfter.totalBalance is number && math.abs(wAfter.totalBalance - newSum) <= 0.01)) &&
+        (!('walletBalance' in wAfter) || (wAfter.walletBalance is number && math.abs(wAfter.walletBalance - newSum) <= 0.01));
+    }
+
+    function isWalletDeductionExact(wBefore, wAfter, fee) {
+      let oM = walletMainVal(wBefore);
+      let oB = walletBonusVal(wBefore);
+      let oW = walletWinVal(wBefore);
+      let nM = ('mainBalance' in wAfter && wAfter.mainBalance is number) ? wAfter.mainBalance : 0;
+      let nB = ('bonusBalance' in wAfter && wAfter.bonusBalance is number) ? wAfter.bonusBalance : 0;
+      let nW = ('winningBalance' in wAfter && wAfter.winningBalance is number) ? wAfter.winningBalance : 0;
+      let newSum = nM + nB + nW;
+      return nM >= 0 && nB >= 0 && nW >= 0 &&
+        nM <= oM + 0.01 &&
+        nB <= oB + 0.01 &&
+        nW <= oW + 0.01 &&
+        math.abs(((oM + oB + oW) - newSum) - fee) <= 0.02 &&
+        (!('balance' in wAfter || 'totalBalance' in wAfter || 'walletBalance' in wAfter) ||
+          checkWalletAggBalances(wAfter, newSum));
+    }
+
+    function checkWalletMatchRegFee(wBefore, wAfter, regAfter, userId, matchId) {
+      return regAfter.get('userId', '') == userId &&
+        regAfter.get('tournamentId', '') == matchId &&
+        ('entryFee' in regAfter) && regAfter.entryFee is number && regAfter.entryFee > 0 &&
+        isWalletDeductionExact(wBefore, wAfter, regAfter.entryFee);
+    }
+
+    function isValidWalletMatchJoinUpdate(userId) {
+      let matchId = incoming().get('lastJoinedMatchId', '');
+      let regPath = /databases/$(database)/documents/registrations/$(matchId + '_' + userId);
+      return isOwner(userId) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'mainBalance', 'bonusBalance', 'winningBalance',
+          'balance', 'totalBalance', 'walletBalance',
+          'lastJoinedMatchId', 'updatedAt'
+        ]) &&
+        matchId is string && matchId.size() > 0 &&
+        !exists(regPath) &&
+        existsAfter(regPath) &&
+        checkWalletMatchRegFee(
+          existing(),
+          incoming(),
+          getAfter(regPath).data,
+          userId,
+          matchId
+        );
+    }
+
+    function checkMatchDocSlotAndParts(mBefore, mAfter, slotKey, totalSlots) {
+      let oldOcc = safeMapField(mBefore, 'occupiedSlots');
+      let newOcc = safeMapField(mAfter, 'occupiedSlots');
+      let oldParts = safeListField(mBefore, 'participants');
+      let newParts = safeListField(mAfter, 'participants');
+      let newJoined = safeIntVal(mAfter.get('joinedSlots', -1), -1);
+      return (!(slotKey in oldOcc) || oldOcc[slotKey] == null) &&
+        (slotKey in newOcc) &&
+        newOcc[slotKey] is map &&
+        newOcc[slotKey].get('userId', '') == request.auth.uid &&
+        newOcc.diff(oldOcc).affectedKeys().hasOnly([slotKey]) &&
+        !(request.auth.uid in oldParts) &&
+        (request.auth.uid in newParts) &&
+        newParts.size() == oldParts.size() + 1 &&
+        newParts.hasAll(oldParts) &&
+        oldParts.size() < newJoined &&
+        newJoined >= safeIntVal(mBefore.get('joinedSlots', 0), 0) + 1 &&
+        newJoined <= totalSlots;
+    }
+
+    function isValidMatchJoinDocBody(matchId, cur, inc) {
+      let regPath = /databases/$(database)/documents/registrations/$(matchId + '_' + request.auth.uid);
+      let regAfter = getAfter(regPath).data;
+      let totalSlots = matchTrustedTotalSlots(cur);
+      let slotNum = regAfter.get('selectedSlot', 0);
+      return isMatchOpenForJoin(cur) &&
+        !exists(regPath) &&
+        existsAfter(regPath) &&
+        regAfter.get('userId', '') == request.auth.uid &&
+        regAfter.get('tournamentId', '') == matchId &&
+        slotNum is int &&
+        slotNum >= 1 &&
+        slotNum <= totalSlots &&
+        checkMatchDocSlotAndParts(cur, inc, string(slotNum), totalSlots);
+    }
+
+    function isValidMatchJoinDocUpdate(matchId) {
+      let cur = existing();
+      let inc = incoming();
+      return isSignedIn() &&
+        inc.diff(cur).affectedKeys().hasOnly([
+          'occupiedSlots', 'participants',
+          'joinedSlots', 'joinedCount', 'joined', 'currentPlayers', 'registeredCount',
+          'updatedAt'
+        ]) &&
+        isValidMatchJoinDocBody(matchId, cur, inc);
+    }
+
+    function checkRegSlotInMatch(mBefore, mAfter, slotKey) {
+      let oldOcc = safeMapField(mBefore, 'occupiedSlots');
+      let newOcc = safeMapField(mAfter, 'occupiedSlots');
+      return (!(slotKey in oldOcc) || oldOcc[slotKey] == null) &&
+        (slotKey in newOcc) &&
+        newOcc[slotKey] is map &&
+        newOcc[slotKey].get('userId', '') == request.auth.uid;
+    }
+
+    function checkWalletAfterForMatch(wPath, matchId) {
+      let wAfter = getAfter(wPath).data;
+      return wAfter.get('lastJoinedMatchId', '') == matchId &&
+        (wAfter.get('updatedAt', null) == request.time || wAfter != get(wPath).data);
+    }
+
+    function isWalletMutatedForMatch(userId, matchId) {
+      let wPath = /databases/$(database)/documents/wallets/$(userId);
+      return exists(wPath) && checkWalletAfterForMatch(wPath, matchId);
+    }
+
+    function checkRegFeeAndWallet(mBefore, matchId, regId) {
+      let fee = matchTrustedEntryFee(mBefore);
+      return ('entryFee' in incoming()) && incoming().entryFee is number &&
+        math.abs(incoming().entryFee - fee) <= 0.01 &&
+        (incoming().entryFee <= 0.01 || (
+          isWalletMutatedForMatch(request.auth.uid, matchId) &&
+          existsAfter(/databases/$(database)/documents/transactions/$('match_entry_' + regId))
+        ));
+    }
+
+    function checkRegAgainstMatch(mBefore, mAfter, slotKey, regId) {
+      return checkRegSlotInMatch(mBefore, mAfter, slotKey) &&
+        checkRegFeeAndWallet(mBefore, incoming().get('tournamentId', ''), regId);
+    }
+
+    function checkRegMatchAt(mPath, slotKey, regId) {
+      return checkRegAgainstMatch(get(mPath).data, getAfter(mPath).data, slotKey, regId);
+    }
+
+    function checkRegMatchDoc(matchId, slotNum, regId) {
+      let tournPath = /databases/$(database)/documents/tournaments/$(matchId);
+      let legacyPath = /databases/$(database)/documents/matches/$(matchId);
+      let hasTourn = exists(tournPath);
+      let mPath = hasTourn ? tournPath : legacyPath;
+      return slotNum >= 1 &&
+        (hasTourn || exists(legacyPath)) &&
+        checkRegMatchAt(mPath, string(slotNum), regId);
+    }
+
+    function isValidMatchJoinRegistrationCreate(regId) {
+      let matchId = incoming().get('tournamentId', '');
+      let slotNum = incoming().get('selectedSlot', 0);
+      return isSignedIn() &&
+        incoming().get('userId', '') == request.auth.uid &&
+        incoming().get('uid', request.auth.uid) == request.auth.uid &&
+        matchId is string && matchId.size() > 0 &&
+        regId == matchId + '_' + request.auth.uid &&
+        slotNum is int &&
+        incoming().get('status', '') == 'CONFIRMED' &&
+        incoming().get('paymentStatus', '') == 'SUCCESS' &&
+        !isBlockedUser() &&
+        checkRegMatchDoc(matchId, slotNum, regId);
+    }
+
+    function checkMatchEntryTxWithReg(regAfter, matchId) {
+      let fee = ('entryFee' in regAfter && regAfter.entryFee is number) ? regAfter.entryFee : 0;
+      return regAfter.get('userId', '') == request.auth.uid &&
+        regAfter.get('tournamentId', '') == matchId &&
+        fee > 0 &&
+        ('amount' in incoming()) && incoming().amount is number &&
+        math.abs(incoming().amount - fee) <= 0.01;
+    }
+
+    function isValidMatchEntryTransactionCreate(txId) {
+      let matchId = incoming().get('tournamentId', '');
+      let regPath = /databases/$(database)/documents/registrations/$(matchId + '_' + request.auth.uid);
+      return isSignedIn() &&
+        incoming().get('userId', '') == request.auth.uid &&
+        incoming().get('uid', request.auth.uid) == request.auth.uid &&
+        incoming().get('type', '') == 'MATCH_ENTRY' &&
+        incoming().get('status', '') == 'SUCCESS' &&
+        matchId is string && matchId.size() > 0 &&
+        txId == 'match_entry_' + matchId + '_' + request.auth.uid &&
+        !exists(regPath) &&
+        existsAfter(regPath) &&
+        checkMatchEntryTxWithReg(getAfter(regPath).data, matchId);
+    }
+
+    function isValidSignupBonusWalletCreate(userId) {
+      let inc = incoming();
+      return isOwner(userId) &&
+        !isBlockedUser() &&
+        !isTestUser() &&
+        inc.keys().hasOnly([
+          'userId', 'uid',
+          'mainBalance', 'bonusBalance', 'winningBalance',
+          'balance', 'totalBalance', 'walletBalance',
+          'totalDeposited', 'totalWithdrawn', 'totalWon',
+          'createdAt', 'updatedAt'
+        ]) &&
+        inc.get('userId', '') == userId &&
+        (!('uid' in inc) || inc.uid == userId) &&
+        inc.get('mainBalance', 0) == 0 &&
+        inc.get('winningBalance', 0) == 0 &&
+        inc.get('bonusBalance', -1) is number &&
+        inc.bonusBalance == 5 &&
+        (!('balance' in inc) || inc.balance == 5) &&
+        (!('totalBalance' in inc) || inc.totalBalance == 5) &&
+        (!('walletBalance' in inc) || inc.walletBalance == 5) &&
+        inc.get('totalDeposited', 0) == 0 &&
+        inc.get('totalWithdrawn', 0) == 0 &&
+        inc.get('totalWon', 0) == 0;
+    }
+
+    function isValidSignupBonusTransactionCreate(txId) {
+      let inc = incoming();
+      return isSignedIn() &&
+        !isBlockedUser() &&
+        !isTestUser() &&
+        txId == 'welcome_' + request.auth.uid &&
+        inc.keys().hasOnly([
+          'userId', 'uid', 'type', 'amount', 'balanceType',
+          'title', 'description', 'status', 'createdAt'
+        ]) &&
+        inc.get('userId', '') == request.auth.uid &&
+        (!('uid' in inc) || inc.uid == request.auth.uid) &&
+        inc.get('type', '') in ['REFERRAL_BONUS', 'SIGNUP_BONUS', 'WELCOME_BONUS'] &&
+        inc.get('amount', 0) == 5 &&
+        inc.get('balanceType', '') == 'BONUS' &&
+        inc.get('title', '') == 'Sign-up Bonus' &&
+        inc.get('status', '') == 'SUCCESS' &&
+        exists(/databases/$(database)/documents/wallets/$(request.auth.uid));
+    }
+
+    function isValidWalletWithdrawalCreate(userId) {
+      let inc = incoming();
+      let uPath = /databases/$(database)/documents/users/$(userId);
+      let uBefore = exists(uPath) ? get(uPath).data : {};
+      let uWin = walletWinVal(uBefore);
+      return isOwner(userId) &&
+        !isBlockedUser() &&
+        !isTestUser() &&
+        exists(uPath) &&
+        inc.keys().hasOnly([
+          'id', 'userId', 'uid',
+          'mainBalance', 'bonusBalance', 'winningBalance',
+          'totalDeposited', 'totalWithdrawn', 'totalWon',
+          'updatedAt'
+        ]) &&
+        inc.get('userId', '') == userId &&
+        inc.get('updatedAt', null) == request.time &&
+        inc.get('mainBalance', 0) is number &&
+        inc.get('mainBalance', 0) >= 0 &&
+        inc.get('mainBalance', 0) <= walletMainVal(uBefore) + 0.001 &&
+        inc.get('bonusBalance', 0) is number &&
+        inc.get('bonusBalance', 0) >= 0 &&
+        inc.get('bonusBalance', 0) <= walletBonusVal(uBefore) + 0.001 &&
+        inc.get('winningBalance', -1) is number &&
+        inc.get('winningBalance', -1) >= 0 &&
+        inc.get('winningBalance', -1) <= uWin - 1 &&
+        inc.get('totalDeposited', 0) == 0 &&
+        inc.get('totalWithdrawn', 0) == 0 &&
+        inc.get('totalWon', 0) == 0;
+    }
+
+    function isValidWalletWithdrawalUpdate(userId) {
+      let inc = incoming();
+      let cur = existing();
+      let changed = inc.diff(cur).affectedKeys();
+      let winDelta = ('winningBalance' in changed)
+        ? (('winningBalance' in inc && inc.winningBalance is number && inc.winningBalance >= 0) ? (walletWinVal(cur) - inc.winningBalance) : -999999)
+        : 0;
+      let balDelta = ('balance' in changed)
+        ? (('balance' in inc && inc.balance is number && inc.balance >= 0) ? ((('balance' in cur && cur.balance is number && cur.balance > 0) ? cur.balance : 0) - inc.balance) : -999999)
+        : 0;
+      return isOwner(userId) &&
+        !isBlockedUser() &&
+        !isTestUser() &&
+        changed.hasOnly(['userId', 'winningBalance', 'balance', 'walletBalance', 'updatedAt']) &&
+        inc.get('userId', userId) == userId &&
+        inc.get('updatedAt', null) == request.time &&
+        winDelta >= -0.001 &&
+        balDelta >= -0.001 &&
+        (winDelta + balDelta) >= 1 &&
+        (!('walletBalance' in changed) || (inc.walletBalance is number && inc.walletBalance >= 0 &&
+          inc.walletBalance <= (walletMainVal(cur) + walletBonusVal(cur) + (('winningBalance' in inc && inc.winningBalance is number) ? inc.winningBalance : (('winningBalance' in cur && cur.winningBalance is number) ? cur.winningBalance : 0))) + 0.01));
+    }
+
+    // 2. Partitioned Wallets (Admin/Server writes OR strictly verified one-time ₹5 sign-up bonus / atomic withdrawal / match-entry fee deduction / promo reward credit)
+    match /wallets/{userId} {
+      allow get: if isSignedIn() && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdminTokenFast() || (isOwner(userId) && (
+        (!('lastRedeemedPromoId' in incoming()) && !('id' in incoming()) && isValidSignupBonusWalletCreate(userId)) ||
+        (!('lastRedeemedPromoId' in incoming()) && 'id' in incoming() && isValidWalletWithdrawalCreate(userId)) ||
+        ('lastRedeemedPromoId' in incoming() && isValidWalletPromoCreditCreate(userId))
+      )) || isAdminDocFallback();
+      allow delete: if isAdmin();
+      allow update: if isAdminTokenFast() || (isOwner(userId) && (
+        (!('lastRedeemedPromoId' in incoming().diff(existing()).affectedKeys()) &&
+          incoming().get('lastJoinedMatchId', '') is string &&
+          incoming().get('lastJoinedMatchId', '').size() > 0 &&
+          isValidWalletMatchJoinUpdate(userId)) ||
+        (!('lastJoinedMatchId' in incoming().diff(existing()).affectedKeys()) &&
+          !('winningBalance' in incoming().diff(existing()).affectedKeys()) &&
+          'lastRedeemedPromoId' in incoming() &&
+          incoming().lastRedeemedPromoId is string &&
+          incoming().lastRedeemedPromoId.size() > 0 &&
+          ('bonusBalance' in incoming().diff(existing()).affectedKeys() || 'mainBalance' in incoming().diff(existing()).affectedKeys()) &&
+          isValidWalletPromoCreditUpdate(userId)) ||
+        (!('lastRedeemedPromoId' in incoming().diff(existing()).affectedKeys()) &&
+          !('lastJoinedMatchId' in incoming().diff(existing()).affectedKeys()) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['userId', 'winningBalance', 'balance', 'walletBalance', 'updatedAt']) &&
+          isValidWalletWithdrawalUpdate(userId))
+      )) || isAdminDocFallback();
+    }
+
+    // 3. Tournaments & Legacy Matches Alias (Admin/Server writes OR strictly verified atomic match-join slot reservation)
+    match /tournaments/{tournamentId} {
+      allow get, list: if isSignedIn();
+      allow create, delete: if isAdmin();
+      allow update: if isAdminTokenFast() || isValidMatchJoinDocUpdate(tournamentId) || isAdminDocFallback();
+    }
+
+    match /matches/{matchId} {
+      allow get, list: if isSignedIn();
+      allow create, delete: if isAdmin();
+      allow update: if isAdminTokenFast() || isValidMatchJoinDocUpdate(matchId) || isAdminDocFallback();
+    }
+
+    // 3b. Private Room Credentials (Readable ONLY by confirmed joined players of that match and Admin)
+    match /room_credentials/{tournamentId} {
+      allow get: if isAdmin() || (
+        isSignedIn() &&
+        !isBlockedUser() &&
+        exists(/databases/$(database)/documents/registrations/$(tournamentId + '_' + request.auth.uid))
+      );
+      allow list: if isAdmin();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // 4. Registrations (Admin/Server writes OR strictly verified atomic paid/free match-join creation)
+    match /registrations/{regId} {
+      allow get, list: if isSignedIn();
+      allow create: if isAdminTokenFast() || isValidMatchJoinRegistrationCreate(regId) || isAdminDocFallback();
+      allow update, delete: if isAdmin();
+    }
+
+    // 4b. Backend-Only Match Join Idempotency Store (Cloud Functions Admin SDK only — zero client access)
+    match /match_join_idempotency/{idemId} {
+      allow read, write: if false;
+    }
+
+    // 4c. Backend-Only Security & Anti-Abuse Events (Admin read-only; zero client writes)
+    match /security_events/{eventId} {
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    function isManualUpiDepositMethod(d) {
+      return d.get('paymentMethod', 'MANUAL_UPI') in ['MANUAL_UPI', 'manual_upi', 'UPI', 'upi'] &&
+        d.get('gateway', 'manual_upi') in ['manual_upi', 'MANUAL_UPI', 'upi', 'UPI', ''];
+    }
+
+    function hasNoAdminDepositFields(d) {
+      return !d.keys().hasAny([
+        'approvedBy', 'approvedAt', 'creditedAt', 'creditedBy',
+        'rejectedBy', 'rejectedAt', 'adminId', 'verifiedBy', 'walletCredited'
+      ]);
+    }
+
+    function isValidDepositCreate(depositId) {
+      let inc = incoming();
+      let normUtr = inc.get('normalizedUtr', '');
+      let utrPath = /databases/$(database)/documents/used_utrs/$(normUtr);
+      return isSignedIn() &&
+        !isBlockedUser() &&
+        !isTestUser() &&
+        inc.get('userId', '') == request.auth.uid &&
+        (!('uid' in inc) || inc.uid == request.auth.uid) &&
+        inc.get('status', '') in ['pending', 'PENDING'] &&
+        inc.get('balanceCredited', false) == false &&
+        isAllowedDepositAmount(inc.get('amount', 0)) &&
+        isManualUpiDepositMethod(inc) &&
+        hasNoAdminDepositFields(inc) &&
+        inc.get('utr', '') is string &&
+        inc.get('utr', '').size() >= 6 &&
+        inc.get('utr', '').size() <= 40 &&
+        normUtr is string &&
+        normUtr.size() >= 6 &&
+        normUtr.size() <= 40 &&
+        inc.get('screenshotUrl', '') is string &&
+        inc.get('screenshotUrl', '').size() >= 8 &&
+        !exists(utrPath) &&
+        existsAfter(utrPath) &&
+        getAfter(utrPath).data.get('userId', '') == request.auth.uid &&
+        getAfter(utrPath).data.get('depositId', '') == depositId;
+    }
+
+    function isValidUsedUtrCreate(utrId) {
+      let inc = incoming();
+      let depId = inc.get('depositId', '');
+      let depPath = /databases/$(database)/documents/deposits/$(depId);
+      return isSignedIn() &&
+        !isBlockedUser() &&
+        !isTestUser() &&
+        utrId is string &&
+        utrId.size() >= 6 &&
+        utrId.size() <= 40 &&
+        inc.get('userId', '') == request.auth.uid &&
+        inc.get('normalizedUtr', '') == utrId &&
+        inc.get('utr', '') == utrId &&
+        depId is string &&
+        depId.size() >= 4 &&
+        isAllowedDepositAmount(inc.get('amount', 0)) &&
+        !exists(depPath) &&
+        existsAfter(depPath) &&
+        getAfter(depPath).data.get('userId', '') == request.auth.uid &&
+        getAfter(depPath).data.get('normalizedUtr', '') == utrId &&
+        getAfter(depPath).data.get('status', '') in ['pending', 'PENDING'] &&
+        getAfter(depPath).data.get('balanceCredited', false) == false;
+    }
+
+    function isValidDepositTransactionCreate(txId) {
+      let inc = incoming();
+      let depId = inc.get('depositId', '');
+      let depPath = /databases/$(database)/documents/deposits/$(depId);
+      return isSignedIn() &&
+        !isBlockedUser() &&
+        !isTestUser() &&
+        inc.get('userId', '') == request.auth.uid &&
+        (!('uid' in inc) || inc.uid == request.auth.uid) &&
+        inc.get('type', '') == 'DEPOSIT' &&
+        inc.get('status', '') in ['PENDING', 'pending'] &&
+        depId is string &&
+        depId.size() >= 4 &&
+        txId == 'deposit_' + depId &&
+        isAllowedDepositAmount(inc.get('amount', 0)) &&
+        isManualUpiDepositMethod(inc) &&
+        !exists(depPath) &&
+        existsAfter(depPath) &&
+        getAfter(depPath).data.get('userId', '') == request.auth.uid &&
+        getAfter(depPath).data.get('amount', 0) == inc.get('amount', -1) &&
+        getAfter(depPath).data.get('status', '') in ['pending', 'PENDING'];
+    }
+
+    // 5. Deposits (Manual UPI only; strictly verified atomic pending request creation OR Admin/Server; Admin approves/rejects; immutable to clients)
+    match /deposits/{depositId} {
+      allow get: if isSignedIn() && (
+        resource == null ||
+        ('userId' in resource.data && resource.data.userId == request.auth.uid) ||
+        ('uid' in resource.data && resource.data.uid == request.auth.uid) ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        ('userId' in resource.data && resource.data.userId == request.auth.uid) ||
+        ('uid' in resource.data && resource.data.uid == request.auth.uid) ||
+        isAdmin()
+      );
+      allow create: if isAdminTokenFast() || isValidDepositCreate(depositId) || isAdminDocFallback();
+      allow update, delete: if isAdmin();
+    }
+
+    function isAllowedWithdrawalAmount(amt) {
+      return amt is number && amt >= 100 && amt <= 50000;
+    }
+
+    function hasNoAdminWithdrawalFields(d) {
+      return !d.keys().hasAny([
+        'approvedBy', 'approvedAt', 'processedBy', 'processedAt',
+        'approvalProcessed', 'rejectedBy', 'rejectedAt', 'adminId', 'verifiedBy', 'paidAt', 'utrNumber'
+      ]);
+    }
+
+    function isValidWithdrawalPayoutInfo(d) {
+      let method = d.get('payoutMethod', 'UPI');
+      return (method == 'UPI' && d.get('upiId', '') is string && d.get('upiId', '').size() >= 3) ||
+        (method == 'BANK' &&
+          d.get('bankAccount', '') is string && d.get('bankAccount', '').size() >= 6 &&
+          d.get('ifscCode', '') is string && d.get('ifscCode', '').size() >= 6);
+    }
+
+    function isWithdrawalWalletDeducted(uid, amt) {
+      let wPath = /databases/$(database)/documents/wallets/$(uid);
+      let uPath = /databases/$(database)/documents/users/$(uid);
+      let wHas = exists(wPath);
+      let wBefore = wHas ? get(wPath).data : (exists(uPath) ? get(uPath).data : {});
+      let wAfter = getAfter(wPath).data;
+      let oWin = walletWinVal(wBefore);
+      let nWin = walletWinVal(wAfter);
+      let oBal = ('balance' in wBefore) ? safeNumVal(wBefore.balance) : 0;
+      let nBal = ('balance' in wAfter) ? safeNumVal(wAfter.balance) : oBal;
+      let deducted = (oWin - nWin) + (oBal - nBal);
+      return existsAfter(wPath) &&
+        wAfter.get('updatedAt', null) == request.time &&
+        oWin + 0.001 >= amt &&
+        nWin >= 0 &&
+        nWin <= oWin + 0.001 &&
+        deducted >= amt - 0.01 &&
+        deducted <= amt + 0.01;
+    }
+
+    function isValidWithdrawalCreate(wId) {
+      let inc = incoming();
+      let amt = inc.get('amount', 0);
+      let txPath = /databases/$(database)/documents/transactions/$('withdrawal_' + wId);
+      return isSignedIn() &&
+        !isBlockedUser() &&
+        !isTestUser() &&
+        wId is string && wId.size() >= 4 &&
+        inc.get('userId', '') == request.auth.uid &&
+        (!('uid' in inc) || inc.uid == request.auth.uid) &&
+        inc.get('status', '') in ['PENDING', 'pending'] &&
+        inc.get('refundProcessed', false) == false &&
+        hasNoAdminWithdrawalFields(inc) &&
+        isAllowedWithdrawalAmount(amt) &&
+        isValidWithdrawalPayoutInfo(inc) &&
+        inc.get('transactionId', 'withdrawal_' + wId) == 'withdrawal_' + wId &&
+        isWithdrawalWalletDeducted(request.auth.uid, amt) &&
+        !exists(txPath) &&
+        existsAfter(txPath) &&
+        getAfter(txPath).data.get('userId', '') == request.auth.uid &&
+        getAfter(txPath).data.get('type', '') == 'WITHDRAWAL' &&
+        getAfter(txPath).data.get('status', '') in ['PENDING', 'pending'] &&
+        getAfter(txPath).data.get('withdrawalId', '') == wId &&
+        getAfter(txPath).data.get('amount', -1) >= amt - 0.01 &&
+        getAfter(txPath).data.get('amount', -1) <= amt + 0.01;
+    }
+
+    function isValidWithdrawalTransactionCreate(txId) {
+      let inc = incoming();
+      let wId = inc.get('withdrawalId', '');
+      let wPath = /databases/$(database)/documents/withdrawals/$(wId);
+      return isSignedIn() &&
+        !isBlockedUser() &&
+        !isTestUser() &&
+        inc.get('userId', '') == request.auth.uid &&
+        (!('uid' in inc) || inc.uid == request.auth.uid) &&
+        inc.get('type', '') == 'WITHDRAWAL' &&
+        inc.get('status', '') in ['PENDING', 'pending'] &&
+        wId is string &&
+        wId.size() >= 4 &&
+        txId == 'withdrawal_' + wId &&
+        isAllowedWithdrawalAmount(inc.get('amount', 0)) &&
+        !exists(wPath) &&
+        existsAfter(wPath) &&
+        getAfter(wPath).data.get('userId', '') == request.auth.uid &&
+        getAfter(wPath).data.get('status', '') in ['PENDING', 'pending'] &&
+        getAfter(wPath).data.get('amount', -1) >= inc.get('amount', 0) - 0.01 &&
+        getAfter(wPath).data.get('amount', -1) <= inc.get('amount', 0) + 0.01;
+    }
+
+    // 6. Withdrawals (Strictly verified atomic PENDING request creation with exact winningBalance deduction OR Admin/Server; clients cannot forge or self-approve)
+    match /withdrawals/{wId} {
+      allow get: if isSignedIn() && (
+        resource == null ||
+        ('userId' in resource.data && resource.data.userId == request.auth.uid) ||
+        ('uid' in resource.data && resource.data.uid == request.auth.uid) ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        ('userId' in resource.data && resource.data.userId == request.auth.uid) ||
+        ('uid' in resource.data && resource.data.uid == request.auth.uid) ||
+        isAdmin()
+      );
+      allow create: if isAdminTokenFast() || isValidWithdrawalCreate(wId) || isAdminDocFallback();
+      allow update, delete: if isAdmin();
+    }
+
+    // 6b. Idempotent Admin Deposit Wallet Credits Marker
+    match /wallet_credits/{creditId} {
+      allow read, write: if isAdmin();
+    }
+
+    // 7. Transactions (Immutable Financial Ledger — Server/Admin writes OR strictly verified atomic pending/entry/promo/withdrawal records; deletion strictly forbidden)
+    match /transactions/{txId} {
+      allow get: if isSignedIn() && (
+        resource == null ||
+        ('userId' in resource.data && resource.data.userId == request.auth.uid) ||
+        ('uid' in resource.data && resource.data.uid == request.auth.uid) ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        ('userId' in resource.data && resource.data.userId == request.auth.uid) ||
+        ('uid' in resource.data && resource.data.uid == request.auth.uid) ||
+        isAdmin()
+      );
+      allow create: if isAdminTokenFast() ||
+        (incoming().get('type', '') == 'MATCH_ENTRY' && isValidMatchEntryTransactionCreate(txId)) ||
+        (incoming().get('type', '') == 'PROMO_CODE' && isValidPromoTransactionCreate(txId)) ||
+        (incoming().get('type', '') == 'DEPOSIT' && isValidDepositTransactionCreate(txId)) ||
+        (incoming().get('type', '') == 'WITHDRAWAL' && isValidWithdrawalTransactionCreate(txId)) ||
+        (isSignedIn() && txId == 'welcome_' + request.auth.uid && isValidSignupBonusTransactionCreate(txId)) ||
+        isAdminDocFallback();
+      allow update: if isAdmin();
+      allow delete: if false;
+    }
+
+
+    function hasNoGatewaySecrets(data) {
+      return !data.keys().hasAny([
+        'JADUPE_API_TOKEN',
+        'jadupeApiToken',
+        'jadupe_api_token',
+        'LUMOUPI_SECRET_KEY',
+        'lumoupiSecretKey',
+        'lumoupi_secret_key',
+        'LUMOUPI_PUBLIC_KEY',
+        'lumoupiPublicKey',
+        'lumoupi_public_key',
+        'salt',
+        'payuSalt',
+        'payu_salt',
+        'merchantSalt',
+        'merchant_salt',
+        'keySecret',
+        'key_secret',
+        'razorpaySecret',
+        'razorpay_secret',
+        'razorpayKeySecret',
+        'razorpay_key_secret',
+        'webhookSecret',
+        'webhook_secret',
+        'cashfreeSecretKey',
+        'cashfree_secret_key',
+        'clientSecret',
+        'client_secret',
+        'secret_key',
+        'public_key',
+        'apiToken',
+        'apiSecret',
+        'secretKey',
+        'privateKey'
+      ]);
+    }
+
+    function isValidActiveGatewayValue(data) {
+      return !('activePaymentGateway' in data) ||
+        data.activePaymentGateway == null || (
+          data.activePaymentGateway is string &&
+          data.activePaymentGateway.trim().lower() in [
+            'manual_upi', 'manualupi', 'manual upi', 'manual', 'manual_qr', 'qr',
+            'lumoupi', 'lumo_upi', 'lumo-upi', 'lumo',
+            'payu', 'pay_u', 'razorpay', 'razor_pay', 'cashfree', 'cash_free',
+            'none', 'upi', ''
+          ]
+        );
+    }
+
+    function isGatewayDocActiveAfter(docId) {
+      let path = /databases/$(database)/documents/paymentSettings/$(docId);
+      return existsAfter(path) && (
+        getAfter(path).data.get('enabled', false) == true ||
+        getAfter(path).data.get('isActive', false) == true
+      );
+    }
+
+    // 10. App Settings & Admin Config Collections (never stores API secrets; Admin-only writes)
+    match /appSettings/{settingId} {
+      allow get, list: if true;
+      allow create, update: if isAdmin() &&
+        hasNoGatewaySecrets(incoming()) &&
+        isValidActiveGatewayValue(incoming());
+      allow delete: if isAdmin();
+    }
+
+    match /settings/{settingId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAdmin() && hasNoGatewaySecrets(incoming());
+      allow delete: if isAdmin();
+    }
+
+    match /app_settings/{settingId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAdmin() && hasNoGatewaySecrets(incoming());
+      allow delete: if isAdmin();
+    }
+
+    match /payment_settings/{settingId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAdmin() && hasNoGatewaySecrets(incoming());
+      allow delete: if isAdmin();
+    }
+
+    match /depositSettings/{settingId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAdmin() && hasNoGatewaySecrets(incoming());
+      allow delete: if isAdmin();
+    }
+
+    match /withdrawalSettings/{settingId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAdmin() && hasNoGatewaySecrets(incoming());
+      allow delete: if isAdmin();
+    }
+
+    match /systemSettings/{settingId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAdmin() && hasNoGatewaySecrets(incoming());
+      allow delete: if isAdmin();
+    }
+
+    match /config/{configId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAdmin() && hasNoGatewaySecrets(incoming());
+      allow delete: if isAdmin();
+    }
+
+    // 11. Admins & Admin Web Panel adminUsers / admin_users collections + Admin Audit Logs
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && (request.auth.uid == adminUid || (('email' in request.auth.token) && request.auth.token.email.lower() == adminUid.lower()) || isAdmin());
+      allow list: if isAdmin();
+      allow write: if isAdmin();
+    }
+
+    match /adminUsers/{adminUid} {
+      allow get: if isSignedIn() && (request.auth.uid == adminUid || (('email' in request.auth.token) && request.auth.token.email.lower() == adminUid.lower()) || isAdmin());
+      allow list: if isAdmin();
+      allow write: if isAdmin();
+    }
+
+    match /admin_users/{adminUid} {
+      allow get: if isSignedIn() && (request.auth.uid == adminUid || (('email' in request.auth.token) && request.auth.token.email.lower() == adminUid.lower()) || isAdmin());
+      allow list: if isAdmin();
+      allow write: if isAdmin();
+    }
+
+    match /adminLogs/{logId} {
+      allow get, list, create: if isAdmin();
+      allow update, delete: if false;
+    }
+
+    match /auditLogs/{logId} {
+      allow get, list, create: if isAdmin();
+      allow update, delete: if false;
+    }
+
+    match /audit_logs/{logId} {
+      allow get, list, create: if isAdmin();
+      allow update, delete: if false;
+    }
+
+    // 12. Notifications (Personal & Broadcast)
+    match /notifications/{notifId} {
+      allow get: if isSignedIn() && (
+        resource == null ||
+        resource.data.userId == request.auth.uid ||
+        resource.data.userId == 'all' ||
+        resource.data.userId == 'ALL' ||
+        resource.data.isBroadcast == true ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid ||
+        resource.data.userId == 'all' ||
+        resource.data.userId == 'ALL' ||
+        resource.data.isBroadcast == true ||
+        isAdmin()
+      );
+      allow create: if (isSignedIn() && incoming().userId == request.auth.uid) || isAdmin();
+      allow update: if (isSignedIn() && resource.data.userId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['read'])) || isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // 12b. In-App Announcements
+    match /announcements/{announcementId} {
+      allow get, list: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    // 13. Verified Match Winnings, Per-Match Results & Real-Time Leaderboard (Admin Web Panel + User App Sync)
+    match /verifiedWinnings/{winId} {
+      allow get, list: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    match /matchResults/{resultId} {
+      allow get, list: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    match /match_results/{resultId} {
+      allow get, list: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    match /results/{resultId} {
+      allow get, list: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    match /leaderboard/{lbId} {
+      allow get, list: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    match /leaderboards/{lbId} {
+      allow get, list: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    function isTicketOwnerData(data) {
+      return ('userId' in data && data.userId == request.auth.uid) ||
+        ('uid' in data && data.uid == request.auth.uid);
+    }
+
+    function isTicketOpenForUserChat(data) {
+      return !(data.get('status', 'OPEN') is string && data.get('status', 'OPEN').trim().upper() in ['CLOSED', 'CLOSE']);
+    }
+
+    function isTicketOpenAndOwnedAfter(tPath) {
+      let hasDoc = existsAfter(tPath);
+      let tData = hasDoc ? getAfter(tPath).data : {};
+      return hasDoc &&
+        isTicketOwnerData(tData) &&
+        isTicketOpenForUserChat(tData);
+    }
+
+    // 15. Support Tickets & Real-Time Chat (Strict UID isolation; Admin-only Close; Closed tickets locked permanently)
+    match /support_tickets/{ticketId} {
+      allow get: if isSignedIn() && (resource == null || isTicketOwnerData(resource.data) || isAdmin());
+      allow list: if isSignedIn() && (isTicketOwnerData(resource.data) || isAdmin());
+      allow create: if isAdminTokenFast() || (isSignedIn() &&
+        !isBlockedUser() &&
+        incoming().get('userId', '') == request.auth.uid &&
+        (!('uid' in incoming()) || incoming().uid == request.auth.uid) &&
+        incoming().get('status', 'OPEN') is string &&
+        incoming().get('status', 'OPEN').trim().upper() == 'OPEN' &&
+        (!('closedAt' in incoming()) || incoming().closedAt == null) &&
+        (!('closedBy' in incoming()) || incoming().closedBy == '' || incoming().closedBy == null) &&
+        incoming().get('subject', '') is string &&
+        incoming().get('subject', '').size() > 0 &&
+        incoming().get('subject', '').size() <= 200 &&
+        incoming().get('message', '') is string &&
+        incoming().get('message', '').size() > 0 &&
+        incoming().get('message', '').size() <= 2000
+      ) || isAdminDocFallback();
+      allow update: if isAdminTokenFast() || (
+        isSignedIn() &&
+        !isBlockedUser() &&
+        isTicketOwnerData(existing()) &&
+        isTicketOpenForUserChat(existing()) &&
+        incoming().get('userId', '') == existing().get('userId', '') &&
+        incoming().get('status', 'OPEN') == existing().get('status', 'OPEN') &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'lastMessage', 'lastSenderRole', 'updatedAt', 'unreadByAdmin', 'unreadByUser'
+        ])
+      ) || isAdminDocFallback();
+      allow delete: if isAdmin();
+
+      match /messages/{messageId} {
+        allow get, list: if isSignedIn() && (
+          isAdminTokenFast() ||
+          (exists(/databases/$(database)/documents/support_tickets/$(ticketId)) &&
+           isTicketOwnerData(get(/databases/$(database)/documents/support_tickets/$(ticketId)).data)) ||
+          isAdminDocFallback()
+        );
+        allow create: if isAdminTokenFast() || (
+          isSignedIn() &&
+          !isBlockedUser() &&
+          isTicketOpenAndOwnedAfter(/databases/$(database)/documents/support_tickets/$(ticketId)) &&
+          incoming().get('senderId', '') == request.auth.uid &&
+          incoming().get('senderRole', '') in ['USER', 'user'] &&
+          incoming().get('message', '') is string &&
+          incoming().get('message', '').size() > 0 &&
+          incoming().get('message', '').size() <= 2000
+        ) || isAdminDocFallback();
+        allow update: if isAdmin();
+        allow delete: if isAdmin();
+      }
+    }
+
+    // 15b. CamelCase Support Tickets alias for Admin Web Panel compatibility
+    match /supportTickets/{ticketId} {
+      allow get: if isSignedIn() && (resource == null || isTicketOwnerData(resource.data) || isAdmin());
+      allow list: if isSignedIn() && (isTicketOwnerData(resource.data) || isAdmin());
+      allow create: if isAdminTokenFast() || (isSignedIn() &&
+        !isBlockedUser() &&
+        incoming().get('userId', '') == request.auth.uid &&
+        (!('uid' in incoming()) || incoming().uid == request.auth.uid) &&
+        incoming().get('status', 'OPEN') is string &&
+        incoming().get('status', 'OPEN').trim().upper() == 'OPEN'
+      ) || isAdminDocFallback();
+      allow update: if isAdminTokenFast() || (
+        isSignedIn() &&
+        !isBlockedUser() &&
+        isTicketOwnerData(existing()) &&
+        isTicketOpenForUserChat(existing()) &&
+        incoming().get('status', 'OPEN') == existing().get('status', 'OPEN') &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'lastMessage', 'lastSenderRole', 'updatedAt', 'unreadByAdmin', 'unreadByUser'
+        ])
+      ) || isAdminDocFallback();
+      allow delete: if isAdmin();
+
+      match /messages/{messageId} {
+        allow get, list: if isSignedIn() && (
+          isAdminTokenFast() ||
+          (exists(/databases/$(database)/documents/supportTickets/$(ticketId)) &&
+           isTicketOwnerData(get(/databases/$(database)/documents/supportTickets/$(ticketId)).data)) ||
+          isAdminDocFallback()
+        );
+        allow create: if isAdminTokenFast() || (
+          isSignedIn() &&
+          !isBlockedUser() &&
+          isTicketOpenAndOwnedAfter(/databases/$(database)/documents/supportTickets/$(ticketId)) &&
+          incoming().get('senderId', '') == request.auth.uid &&
+          incoming().get('senderRole', '') in ['USER', 'user'] &&
+          incoming().get('message', '') is string &&
+          incoming().get('message', '').size() > 0 &&
+          incoming().get('message', '').size() <= 2000
+        ) || isAdminDocFallback();
+        allow update: if isAdmin();
+        allow delete: if isAdmin();
+      }
+    }
+
+    // 15c. Backend-Only Rate Limits (Cloud Functions Admin SDK only — zero client access)
+    match /rate_limits/{limitKey} {
+      allow read, write: if false;
+    }
+
+    // 16. Support Items (Customer Support & Help)
+    match /supportItems/{itemId} {
+      allow get, list: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    // 17. Social Channels (Official Social Channels)
+    match /socialChannels/{channelId} {
+      allow get, list: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    // 18. Legal & Policies
+    match /legalPolicies/{policyId} {
+      allow get, list: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    // 19. Payment Settings (Manual UPI & JaduPe — zero API secrets in Firestore; Admin-only writes)
+    match /paymentSettings/{settingId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAdmin() &&
+        hasNoGatewaySecrets(incoming()) &&
+        isValidActiveGatewayValue(incoming());
+      allow delete: if isAdmin();
+    }
+
+    // 20. Used UTRs Registry (Strictly verified atomic deposit creation OR Admin/Server — prevents duplicate UTR forgery)
+    match /used_utrs/{utr} {
+      allow get: if isSignedIn() && (
+        resource == null ||
+        resource.data.get('userId', '') == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isAdmin();
+      allow create: if isValidUsedUtrCreate(utr) || isAdmin();
+      allow update, delete: if isAdmin();
+    }
+
+    // 20b. KYC Submissions & Disabled Kill Proofs
+    match /kyc/{userId} {
+      allow get: if isSignedIn() && (resource == null || request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if (isOwner(userId) &&
+        !isBlockedUser() &&
+        incoming().get('userId', '') == userId &&
+        incoming().get('status', '') in ['pending', 'PENDING']) || isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    match /killProofs/{proofId} {
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // 21. Promo Codes (Admin/Server writes OR strictly verified atomic user redemption)
+    match /promoCodes/{codeId} {
+      allow get, list: if isSignedIn();
+      allow create, delete: if isAdmin();
+      allow update: if isAdminTokenFast() || isValidPromoRedemptionUpdate() || isAdminDocFallback();
+    }
+
+    match /promo_codes/{codeId} {
+      allow get, list: if isSignedIn();
+      allow create, delete: if isAdmin();
+      allow update: if isAdminTokenFast() || isValidPromoRedemptionUpdate() || isAdminDocFallback();
+    }
+
+    function referrerOwnsCode(referrerData, code) {
+      let normalized = code.upper();
+      return (referrerData.get('referralCode', '') is string && referrerData.get('referralCode', '').upper() == normalized) ||
+        (referrerData.get('referralCodeUpper', '') is string && referrerData.get('referralCodeUpper', '').upper() == normalized) ||
+        (referrerData.get('referral_code', '') is string && referrerData.get('referral_code', '').upper() == normalized) ||
+        (referrerData.get('referCode', '') is string && referrerData.get('referCode', '').upper() == normalized);
+    }
+
+    // 26. Referral Claims (Server Cloud Function applyReferralCode / Admin SDK only — prevents self-referral & replay forgery)
+    match /referrals/{referredUserId} {
+      allow get: if isSignedIn() && (
+        resource == null ||
+        request.auth.uid == referredUserId ||
+        resource.data.get('referrerId', '') == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isAdmin();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // 27. Home Sliders / Banners (Signed-in users read; Admin full CRUD with valid remote imageUrl)
+    match /sliders/{sliderId} {
+      allow get, list: if isSignedIn();
+      allow create: if isAdmin() &&
+        ('imageUrl' in incoming()) &&
+        incoming().imageUrl is string &&
+        incoming().imageUrl.size() > 0 &&
+        incoming().imageUrl.matches('^https?://.*') &&
+        (!('title' in incoming()) || incoming().title == null || incoming().title is string) &&
+        (!('subtitle' in incoming()) || incoming().subtitle == null || incoming().subtitle is string) &&
+        (!('link' in incoming()) || incoming().link == null || incoming().link is string) &&
+        (!('isActive' in incoming()) || incoming().isActive == null || incoming().isActive is bool) &&
+        (!('sortOrder' in incoming()) || incoming().sortOrder == null || incoming().sortOrder is number);
+      allow update: if isAdmin() &&
+        (!('imageUrl' in incoming()) || (
+          incoming().imageUrl is string &&
+          incoming().imageUrl.size() > 0 &&
+          incoming().imageUrl.matches('^https?://.*')
+        )) &&
+        (!('title' in incoming()) || incoming().title == null || incoming().title is string) &&
+        (!('subtitle' in incoming()) || incoming().subtitle == null || incoming().subtitle is string) &&
+        (!('link' in incoming()) || incoming().link == null || incoming().link is string) &&
+        (!('isActive' in incoming()) || incoming().isActive == null || incoming().isActive is bool) &&
+        (!('sortOrder' in incoming()) || incoming().sortOrder == null || incoming().sortOrder is number);
+      allow delete: if isAdmin();
+    }
+
+    match /banners/{bannerId} {
+      allow get, list: if isSignedIn();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // 28. Collection-group read access for Admin FCM broadcast fan-out
+    match /{path=**}/fcmTokens/{tokenId} {
+      allow get, list: if isAdmin();
+    }
+
+    // 29. DPDP User Consent Records (Owner-scoped + immutable audit history)
+    match /consents/{userId} {
+      allow get: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isSignedIn() &&
+        (request.auth.uid == userId || isAdmin()) &&
+        incoming().get('userId', '') == userId &&
+        incoming().get('privacyPolicyAccepted', false) is bool &&
+        incoming().get('termsAccepted', false) is bool &&
+        incoming().get('marketingConsent', false) is bool &&
+        incoming().get('notificationConsent', true) is bool;
+      allow delete: if isAdmin();
+
+      match /history/{eventId} {
+        allow get, list: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+        allow create: if isSignedIn() &&
+          (request.auth.uid == userId || isAdmin()) &&
+          incoming().get('userId', '') == userId;
+        allow update, delete: if false;
+      }
+    }
+
+    // 30. DPDP Notification Preferences (Owner-scoped; securityNotifications always required true)
+    match /notificationPreferences/{userId} {
+      allow get: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isSignedIn() &&
+        (request.auth.uid == userId || isAdmin()) &&
+        incoming().get('userId', '') == userId &&
+        incoming().get('securityNotifications', true) == true &&
+        incoming().get('tournamentNotifications', true) is bool &&
+        incoming().get('matchNotifications', true) is bool &&
+        incoming().get('paymentNotifications', true) is bool &&
+        incoming().get('promotionalNotifications', false) is bool;
+      allow delete: if isAdmin();
+    }
+
+    // 31. DPDP Data Requests (ACCESS, CORRECTION, DELETION)
+    // Clients can ONLY create PENDING requests for themselves (and only permitted profile fields for CORRECTION).
+    // Clients can NEVER mark their own request COMPLETED/PROCESSING/REJECTED or modify/delete requests.
+    match /dataRequests/{requestId} {
+      allow get: if isSignedIn() && (
+        resource == null ||
+        ('userId' in resource.data && resource.data.userId == request.auth.uid) ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        ('userId' in resource.data && resource.data.userId == request.auth.uid) ||
+        isAdmin()
+      );
+      allow create: if isSignedIn() &&
+        incoming().get('userId', '') == request.auth.uid &&
+        incoming().get('requestId', '') == requestId &&
+        incoming().get('type', '') in ['ACCESS', 'CORRECTION', 'DELETION'] &&
+        incoming().get('status', '') == 'PENDING' &&
+        incoming().get('completedAt', null) == null &&
+        incoming().get('processedBy', '') == '' &&
+        (
+          incoming().get('type', '') != 'CORRECTION' ||
+          incoming().get('requestedField', '') in ['ffName', 'ffUid', 'fullName', 'mobileNumber']
+        );
+      allow update, delete: if isAdmin();
+    }
+
+    // =========================================================================
+    // 32. Match Slot Team Invitations (30-Min Reserved Slot & Atomic Entry Fee)
+    // Signed-in users can read live invite & slot reservation status.
+    // All mutations (Send, Accept + Wallet Deduction, Reject, Expire) execute
+    // strictly server-side via Cloud Functions (Admin SDK).
+    // =========================================================================
+    match /match_slot_invites/{inviteId} {
+      allow get, list: if isSignedIn();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // =========================================================================
+    // 33. Match Slot Invite Idempotency (Strictly Server / Admin SDK Only)
+    // =========================================================================
+    match /slot_invite_idempotency/{key} {
+      allow read, write: if isAdmin();
+    }
+
+    // =========================================================================
+    // 34. Backend-Only Payment Gateway Secrets, Checkout Sessions, & Logs
+    // Strictly Admin SDK (Cloud Functions) for secrets & sessions; zero client access.
+    // =========================================================================
+    match /paymentGatewaySecrets/{gatewayId} {
+      allow read, write: if false;
+    }
+
+    match /payment_checkout_sessions/{sessionId} {
+      allow read, write: if false;
+    }
+
+    match /payment_order_requests/{reqKey} {
+      allow read, write: if false;
+    }
+
+    match /payment_logs/{logId} {
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+  }
+}

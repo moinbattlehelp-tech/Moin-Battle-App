@@ -1,0 +1,6 @@
+{
+  "name": "Moin Battle",
+  "description": "Professional Free Fire Tournament Platform with live matches, custom rooms, wallet, and esports leaderboards.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

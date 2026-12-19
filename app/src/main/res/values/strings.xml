@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Moin Battle</string>
+    <string name="admob_app_id">ca-app-pub-1744134325934819~9124231766</string>
+    <string name="moin_battle_interstitial_ad_unit_id">ca-app-pub-1744134325934819/3098326574</string>
+    <string name="error_screen_title">Oops! Something Went Wrong</string>
+    <string name="error_screen_message">हमारे सिस्टम में कुछ तकनीकी समस्या आई है। कृपया थोड़ी देर बाद दोबारा कोशिश करें।</string>
+    <string name="error_action_try_again">Try Again</string>
+    <string name="error_action_go_home">Go to Home</string>
+</resources>
